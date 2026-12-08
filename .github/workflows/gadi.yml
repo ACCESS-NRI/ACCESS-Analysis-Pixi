@@ -25,7 +25,8 @@ jobs:
       - run: bash scripts/check.sh
       - name: Install Environment Modules for runtime integration checks
         run: sudo apt-get update && sudo apt-get install -y environment-modules
-      - run: bash tests/runtime.sh
+      - run: for core in py313 py314 py315; do bash tests/runtime.sh "$core"; done
+      - run: bash tests/wrapper.sh
       - run: bash tests/smoke-deploy.sh
       - run: bash tests/failure-status.sh
 
@@ -44,6 +45,7 @@ jobs:
       GADI_STORAGE: ${{ vars.GADI_STORAGE }}
       GADI_BUILD_QUEUE: ${{ vars.GADI_BUILD_QUEUE }}
       GADI_DEPLOY_ROOT: ${{ vars.GADI_DEPLOY_ROOT }}
+      GADI_PUBLIC_MODULE_DIR: ${{ vars.GADI_PUBLIC_MODULE_DIR || '/g/data/xp65/public/modules/are-pixi' }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - name: Download and verify pinned Pixi binary
@@ -80,6 +82,7 @@ jobs:
             "GADI_RUN_DIR='$run_dir' GADI_PROJECT='$GADI_PROJECT' GADI_STORAGE='$GADI_STORAGE' GADI_BUILD_QUEUE='$GADI_BUILD_QUEUE' bash '$run_dir/repo/scripts/gadi-run.sh'"
           if [[ $GITHUB_EVENT_NAME != pull_request ]]; then
             [[ $GADI_DEPLOY_ROOT =~ ^/g/data/[a-z0-9]+/public/apps/[A-Za-z0-9][A-Za-z0-9_.-]*$ ]]
+            [[ $GADI_PUBLIC_MODULE_DIR =~ ^/g/data/[a-z0-9]+/public/modules/are-pixi$ ]]
             ssh "${ssh_opts[@]}" "$remote" \
-              "GADI_RUN_DIR='$run_dir' GADI_DEPLOY_ROOT='$GADI_DEPLOY_ROOT' RELEASE_SHA='$GITHUB_SHA' bash '$run_dir/repo/scripts/deploy.sh'"
+              "GADI_RUN_DIR='$run_dir' GADI_DEPLOY_ROOT='$GADI_DEPLOY_ROOT' GADI_PUBLIC_MODULE_DIR='$GADI_PUBLIC_MODULE_DIR' RELEASE_SHA='$GITHUB_SHA' bash '$run_dir/repo/scripts/deploy.sh'"
           fi

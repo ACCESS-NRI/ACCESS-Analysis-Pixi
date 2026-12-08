@@ -5,13 +5,30 @@ if [[ ${1:-} == add && -n ${PIXI_JOBFS_PROJECT:-} ]]; then
     explicit_manifest=false
     for arg in "$@"; do
         case "$arg" in
-            -m|--manifest-path|--manifest-path=*) explicit_manifest=true ;;
+            -m|-m?*|--manifest-path|--manifest-path=*) explicit_manifest=true ;;
+            -h|--help) exec "$PIXI_REAL" "$@" ;;
         esac
     done
     if ! $explicit_manifest; then
         manifest="$PIXI_JOBFS_PROJECT/pixi.toml"
         [[ -f $manifest ]] || { echo "Missing JOBFS manifest: $manifest" >&2; exit 1; }
-        exec "$PIXI_REAL" add --manifest-path "$manifest" "${@:2}"
+        : "${PIXI_JOBFS_CORE:?The selected Pixi core is not set}"
+        # Modify this core's feature and install only this interpreter. Pixi's
+        # implicit default is Python 3.13, even in a 3.14/3.15 session.
+        feature=(--feature "$PIXI_JOBFS_CORE")
+        no_install=(--no-install)
+        install=true
+        for arg in "${@:2}"; do
+            case "$arg" in
+                -f|--feature|-f?*|--feature=*) feature=() ;;
+                --no-install) install=false; no_install=() ;;
+            esac
+        done
+        "$PIXI_REAL" add --manifest-path "$manifest" "${feature[@]}" "${no_install[@]}" "${@:2}"
+        if $install && [[ ${PIXI_NO_INSTALL:-false} != true && ${PIXI_NO_INSTALL:-0} != 1 ]]; then
+            "$PIXI_REAL" install --locked --manifest-path "$manifest" --environment "$PIXI_JOBFS_CORE"
+        fi
+        exit 0
     fi
 fi
 exec "$PIXI_REAL" "$@"

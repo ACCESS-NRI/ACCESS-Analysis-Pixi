@@ -19,7 +19,7 @@ The initial push runs `local-check`. The Gadi job is skipped because the reposit
 
 ## 2. Prepare restricted Gadi identities and directories
 
-Choose the build PBS project and an internet-capable queue. Confirm that the chosen queue can fetch conda-forge packages; the pilot built successfully in an ARE allocation, while its `copyq` request with JOBFS did not schedule. This workflow requests scratch storage and no JOBFS for the build. GitHub Actions downloads the pinned official Pixi binary, verifies its SHA-256, and stages it with the checkout; the PBS job does not depend on the pilot directory. NCI requires a PBS `storage` directive covering every scratch or gdata project the job accesses ([NCI PBS Python guidance](https://opus.nci.org.au/spaces/Help/pages/248840704/Python...)).
+Choose the build PBS project and an internet-capable queue. Confirm that the chosen queue can fetch conda-forge, ACCESS-NRI channel, and PyPI packages; the pilot built successfully in an ARE allocation, while its `copyq` request with JOBFS did not schedule. This workflow requests scratch storage and no JOBFS for the build. GitHub Actions downloads the pinned official Pixi binary, verifies its SHA-256, and stages it with the checkout; the PBS job does not depend on the pilot directory. NCI requires a PBS `storage` directive covering every scratch or gdata project the job accesses ([NCI PBS Python guidance](https://opus.nci.org.au/spaces/Help/pages/248840704/Python...)).
 
 - Give the **PR identity** permission to submit PBS jobs and write only its dedicated scratch staging tree. It must have no write permission to the production release root or its parent.
 - Give the **production identity** the same build access plus write access to one new dedicated release root. Confirm group and ACL access so ARE users can read releases and modulefiles. Do not alter any other `xp65` path.
@@ -50,6 +50,7 @@ Set these **environment variables**:
 | `GADI_STORAGE` | PBS storage resources, for example `scratch/iq82+gdata/xp65` when authorised for both |
 | `GADI_BUILD_QUEUE` | Queue verified to permit the online Pixi build |
 | `GADI_DEPLOY_ROOT` | Production only: the new marked release root |
+| `GADI_PUBLIC_MODULE_DIR` | Production public module directory; defaults to `/g/data/xp65/public/modules/are-pixi` |
 
 The workflow validates the value shapes before opening SSH. Use paths without spaces. At the **repository** variable level, leave `GADI_DEPLOY_ENABLED` unset for now. If the repository is private, confirm the GitHub plan supports required reviewers for environments before relying on this gate ([GitHub availability](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/review-deployments)).
 
@@ -57,7 +58,7 @@ The workflow validates the value shapes before opening SSH. Use paths without sp
 
 Protect `main` in **Settings → Rules → Rulesets** or branch protection: require a PR and approving review, block direct pushes and force pushes, and require the `local-check` and `gadi` checks. If GitHub does not yet list those checks, open one in-repository trial PR, let the checks run, and then make them required before merging. The PR account must be limited to scratch because the PR's scripts are what the Gadi job executes. Fork PRs fail the local gate and must be moved to a reviewed branch in this repository before a Gadi test.
 
-For the trial PR, approve the `gadi-pr` environment request after reviewing the workflow and code. A successful Gadi check means the PBS job built the archive from the checked-in lock, loaded the batch module without `CONFIG_FILE`, installed offline into a second prefix, and passed the Python import check using the module's `PATH`. This test redirects `PBS_JOBFS` to temporary scratch because the build queue need not provide JOBFS. Inspect its scratch `logs/`, `status`, archive checksum, and GitHub job result. A missing or nonzero PBS status fails the check. GitHub's [branch protection guidance](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches) covers required reviews and status checks.
+For the trial PR, approve the `gadi-pr` environment request after reviewing the workflow and code. A successful Gadi check means the PBS job built the archive from the checked-in lock, loaded each of the three core modules without `CONFIG_FILE`, installed each offline into a fresh prefix, and passed the Python import checks (including catalog registration and MOPPy requirements where supported) using the module's `PATH`. This test redirects `PBS_JOBFS` to temporary scratch because the build queue need not provide JOBFS. Inspect its scratch `logs/`, `status`, archive checksum, and GitHub job result. A second job on `normal` then uses real node-local JOBFS to install all three cores offline, exercise numerical operations and Zarr/NetCDF round trips, open the Gadi catalog where included, and execute a notebook cell through each registered ARE kernel. A missing or nonzero build or JOBFS status fails the check and blocks deployment. GitHub's [branch protection guidance](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches) covers required reviews and status checks.
 
 ## 5. Make the first release
 
@@ -71,15 +72,15 @@ module use "$GADI_DEPLOY_ROOT/modulefiles"
 module display are-pixi/current
 ```
 
-Before inviting users, confirm that `/g/data/xp65/public/modules/are-pixi` exposes the deployed modulefiles and that `module display are-pixi/current` works after `module use /g/data/xp65/public/modules`. The deployment script publishes modulefiles under `GADI_DEPLOY_ROOT`; it does not update the public module directory.
+Before inviting users, confirm that `/g/data/xp65/public/modules/are-pixi` exposes the deployed modulefiles and that `module display are-pixi/current` works after `module use /g/data/xp65/public/modules`. The production workflow publishes versioned module links and selectors in `GADI_PUBLIC_MODULE_DIR`, which must already exist and be writable by the deployment account. Public selectors follow the release root's `current` link, including rollback.
 
-Then launch an ARE JupyterLab session with the release project in Storage, at least 8 GB JOBFS, module directory `/g/data/xp65/public/modules`, module `are-pixi/current`, and an empty Pre-script field. Select `Python 3.12 (Pixi JOBFS)`, check the scientific imports, and try one disposable `pixi add` in the session. ARE additions live on that job's JOBFS and do not update the released base. Check the ARE job log if the kernel is missing; a failed module setup may leave the Jupyter server running without the kernel.
+Then launch an ARE JupyterLab session with the release project in Storage, at least 16 GB JOBFS, module directory `/g/data/xp65/public/modules`, module `are-pixi/current`, and an empty Pre-script field. Select `Python 3.13 (Pixi JOBFS)`, check the scientific imports, and try one disposable `pixi add` in the session. Repeat with `are-pixi/current-py314` and `are-pixi/current-py315` and their corresponding kernels. Python 3.14 includes Intake but no MOPPy; Python 3.15 is scientific core only because of upstream constraints. ARE additions live on that job's JOBFS and do not update the released base. Check the ARE job log if the kernel is missing; a failed module setup may leave the Jupyter server running without the kernel.
 
 Also submit `examples/analysis.pbs` on `normal` with your project and storage settings and an `analysis.py` that prints `sys.executable` and imports the base packages. Confirm that Python runs from this job's JOBFS, the imports pass without network access, and no Jupyter kernel is registered. The module must load without `CONFIG_FILE`. This validates the real JOBFS path in addition to the scratch-based CI check. Batch support is limited to single-node jobs; a multi-node launcher and custom ARE environment export are separate work.
 
 ## 6. Updates and rollback
 
-For a base package change, edit `pixi.toml`, regenerate `pixi.lock` with the pinned Pixi binary/version, update `LOCK_SHA256` and `MANIFEST_SHA256` in `config/pins.env`, and submit a PR. After checks, review and merge, the main push automatically makes a new `r-<SHA>` release, subject to production environment approval. Existing ARE jobs keep their current JOBFS environment; new jobs using `are-pixi/current` get the new release. Older versioned modules remain available.
+For a base package change, review the dated SPEC 0 floors and upstream ACCESS constraints in `pixi.toml`, regenerate `pixi.lock` with the pinned Pixi binary/version (`pixi lock` resolves all cores), update `LOCK_SHA256` and `MANIFEST_SHA256` in `config/pins.env`, and submit a PR. After checks, review and merge, the main push automatically makes a new `r-<SHA>` release, subject to production environment approval. Existing ARE jobs keep their current JOBFS environment; new jobs using `are-pixi/current` get the new release. Older versioned modules remain available.
 
 To roll back, log in with the production identity, set `GADI_DEPLOY_ROOT`, and run the script stored in the active release:
 
@@ -88,5 +89,7 @@ active=$(readlink "$GADI_DEPLOY_ROOT/modulefiles/are-pixi/current")
 bash "$GADI_DEPLOY_ROOT/releases/$active/bin/rollback.sh" r-<previous-full-commit-SHA>
 readlink "$GADI_DEPLOY_ROOT/modulefiles/are-pixi/current"
 ```
+
+The `current-py313`, `current-py314`, and `current-py315` selectors follow the single `current` symlink, so promotion and rollback select one release atomically across all cores. Immutable modules `r-<SHA>-py313`, `r-<SHA>-py314`, and `r-<SHA>-py315` select an explicit core. A selector for a core absent from an older release fails before setup.
 
 Rollback only repoints `current`; it does not delete releases or change already running ARE sessions. Set `GADI_DEPLOY_ENABLED` to a value other than `true` to stop new production jobs while investigating. It does not cancel a job that has already passed its production approval.

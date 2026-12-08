@@ -5,14 +5,15 @@
 #PBS -q normal
 #PBS -l ncpus=1
 #PBS -l mem=4GB
-#PBS -l jobfs=8GB
+#PBS -l jobfs=16GB
 #PBS -l walltime=00:30:00
 #PBS -l storage=gdata/xp65+scratch/iq82
 #PBS -l wd
 set -euo pipefail
 
 module use /g/data/xp65/public/modules
-# For reproducible runs, replace current with a deployed r-<commit SHA> version.
+# Choose current-py314 or current-py315 for another core.
+# For reproducible runs, use a deployed r-<commit SHA>-py313 version.
 module load are-pixi/current
 
 # Runs from the submission directory; save results on persistent storage.

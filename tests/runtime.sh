@@ -2,6 +2,8 @@
 # Exercise real Environment Modules with a tiny fake Pixi/package installation.
 # Scientific imports and the real cache are checked by scripts/build-test.pbs.
 set -euo pipefail
+core=${1:-py313}
+export TEST_CORE="$core"
 repo=$(cd "$(dirname "$0")/.." && pwd -P)
 temp=$(mktemp -d /tmp/access-analysis-pixi-runtime.XXXXXX)
 trap 'rm -rf -- "$temp"' EXIT
@@ -20,7 +22,7 @@ export TEST_PYTHON_SHIM="$temp/python"
 : > "$TEST_IMPORTS"
 release="$temp/release"
 mkdir -p "$release/bin" "$temp/contents/project" "$temp/contents/cache" "$temp/modulefiles/are-pixi"
-cp "$repo/runtime/prepare-jobfs.sh" "$repo/runtime/are-prescript.sh" "$repo/runtime/pixi-jobfs-wrapper" "$release/bin/"
+cp "$repo/runtime/prepare-jobfs.sh" "$repo/runtime/are-prescript.sh" "$repo/runtime/pixi-jobfs-wrapper" "$repo/runtime/select-core.sh" "$release/bin/"
 cp "$repo/pixi.toml" "$repo/pixi.lock" "$temp/contents/project/"
 printf 'cached package fixture\n' > "$temp/contents/cache/package"
 tar -C "$temp/contents" -czf "$release/archive.tar.gz" cache project
@@ -34,9 +36,10 @@ set -euo pipefail
 printf 'install\n' >> "$TEST_INSTALLS"
 [[ ${TEST_FAIL_INSTALL:-0} != 1 ]] || exit 17
 manifest=$4
-mkdir -p "${manifest%/*}/.pixi/envs/default/bin"
-cp "$TEST_PYTHON_SHIM" "${manifest%/*}/.pixi/envs/default/bin/python"
-ln -sf python "${manifest%/*}/.pixi/envs/default/bin/python3"
+[[ $5 == --environment && $6 == "$TEST_CORE" ]]
+mkdir -p "${manifest%/*}/.pixi/envs/$TEST_CORE/bin"
+cp "$TEST_PYTHON_SHIM" "${manifest%/*}/.pixi/envs/$TEST_CORE/bin/python"
+ln -sf python "${manifest%/*}/.pixi/envs/$TEST_CORE/bin/python3"
 SH
 cat > "$TEST_PYTHON_SHIM" <<'SH'
 #!/usr/bin/env bash
@@ -69,7 +72,7 @@ chmod 755 "$release/bin/"* "$TEST_PYTHON_SHIM"
     sha256sum archive.tar.gz > archive.tar.gz.sha256
     sha256sum bin/pixi > pixi.sha256
 )
-sed "s|@RELEASE@|$release|g" "$repo/runtime/modulefile.tcl.in" > "$temp/modulefiles/are-pixi/test"
+sed -e "s|@RELEASE@|$release|g" -e "s|@CORE@|$core|g" "$repo/runtime/modulefile.tcl.in" > "$temp/modulefiles/are-pixi/test"
 module use "$temp/modulefiles"
 
 # Display and login-shell loads must not prepare an environment.
@@ -85,20 +88,21 @@ test ! -s "$TEST_INSTALLS"
     module display are-pixi/test
     test ! -d "$PBS_JOBFS"
     module load are-pixi/test
-    test "$(command -v python)" = "$PIXI_JOBFS_PROJECT/.pixi/envs/default/bin/python"
-    test "$(command -v python3)" = "$PIXI_JOBFS_PROJECT/.pixi/envs/default/bin/python3"
-    test "$(command -v pixi)" = "$PBS_JOBFS/are-pixi-py312/bin/pixi"
+    test "$(command -v python)" = "$PIXI_JOBFS_PROJECT/.pixi/envs/$core/bin/python"
+    test "$(command -v python3)" = "$PIXI_JOBFS_PROJECT/.pixi/envs/$core/bin/python3"
+    test "$(command -v pixi)" = "$PBS_JOBFS/are-pixi-$core/bin/pixi"
+    test "$PIXI_JOBFS_CORE" = "$core"
     test "$PIXI_REAL" = "$release/bin/pixi"
     test "$PIXI_OFFLINE" = true
     test -z "${PYTHONPATH+x}${PYTHONHOME+x}"
     python -c 'import os; assert os.environ["PIXI_CACHE_DIR"].startswith(os.environ["PBS_JOBFS"])'
-    test ! -e "$PBS_JOBFS/are-pixi-py312/kernels"
-    test -s "$PBS_JOBFS/are-pixi-py312/startup.log"
+    test ! -e "$PBS_JOBFS/are-pixi-$core/kernels"
+    test -s "$PBS_JOBFS/are-pixi-$core/startup.log"
     printf '\n# user addition\n' >> "$PIXI_JOBFS_PROJECT/pixi.toml"
     cp "$PIXI_JOBFS_PROJECT/pixi.toml" "$temp/added.toml"
     module unload are-pixi/test
-    [[ $(command -v python || true) != "$PBS_JOBFS/are-pixi-py312/"* ]]
-    test -z "${PIXI_JOBFS_PROJECT+x}${PIXI_REAL+x}${PIXI_OFFLINE+x}"
+    [[ $(command -v python || true) != "$PBS_JOBFS/are-pixi-$core/"* ]]
+    test -z "${PIXI_JOBFS_PROJECT+x}${PIXI_JOBFS_CORE+x}${PIXI_REAL+x}${PIXI_OFFLINE+x}"
     module load are-pixi/test
     cmp "$temp/added.toml" "$PIXI_JOBFS_PROJECT/pixi.toml"
     test "$(wc -l < "$TEST_INSTALLS")" -eq 1
@@ -111,11 +115,11 @@ if bash -e -c 'module load are-pixi/test; touch "$PBS_JOBFS/payload-ran"'; then
     echo 'Batch script continued after installation failed' >&2; exit 1
 fi
 test ! -e "$PBS_JOBFS/payload-ran"
-test ! -e "$PBS_JOBFS/are-pixi-py312/.ready"
+test ! -e "$PBS_JOBFS/are-pixi-$core/.ready"
 unset TEST_FAIL_INSTALL
 (
     module load are-pixi/test
-    test -f "$PBS_JOBFS/are-pixi-py312/.ready"
+    test -f "$PBS_JOBFS/are-pixi-$core/.ready"
 )
 
 (
@@ -123,7 +127,7 @@ unset TEST_FAIL_INSTALL
     if module load are-pixi/test; then
         echo 'Module accepted failed imports' >&2; exit 1
     fi
-    test ! -e "$PBS_JOBFS/are-pixi-py312/.ready"
+    test ! -e "$PBS_JOBFS/are-pixi-$core/.ready"
     test -z "${PIXI_JOBFS_PROJECT+x}"
 )
 
@@ -138,7 +142,7 @@ for target in archive.tar.gz bin/pixi; do
             echo "Module accepted corrupt $target" >&2; exit 1
         fi
         test "$(wc -l < "$TEST_INSTALLS")" -eq "$before"
-        test ! -e "$PBS_JOBFS/are-pixi-py312/.ready"
+        test ! -e "$PBS_JOBFS/are-pixi-$core/.ready"
     )
     cp "$temp/original" "$release/$target"
 done
@@ -147,10 +151,10 @@ done
 cp -a "$release" "$temp/other-release"
 (
     export PBS_JOBFS="$temp/batch"
-    if "$temp/other-release/bin/prepare-jobfs.sh"; then
+    if "$temp/other-release/bin/prepare-jobfs.sh" "$core"; then
         echo 'A different release overwrote an existing environment' >&2; exit 1
     fi
-    cmp "$temp/added.toml" "$PBS_JOBFS/are-pixi-py312/project/pixi.toml"
+    cmp "$temp/added.toml" "$PBS_JOBFS/are-pixi-$core/project/pixi.toml"
 )
 
 (
@@ -162,18 +166,22 @@ cp -a "$release" "$temp/other-release"
     test -z "${PIXI_JOBFS_PROJECT+x}"
     "$TEST_PYTHON" - "$release" <<'PY'
 import json, os, pathlib, sys
-work = pathlib.Path(os.environ['PBS_JOBFS']) / 'are-pixi-py312'
-spec = json.loads((work / 'kernels/share/jupyter/kernels/are-pixi-py312/kernel.json').read_text())
-assert spec['argv'][0] == str(work / 'project/.pixi/envs/default/bin/python')
-assert spec['display_name'] == 'Python 3.12 (Pixi JOBFS)'
+core = os.environ['TEST_CORE']
+work = pathlib.Path(os.environ['PBS_JOBFS']) / f'are-pixi-{core}'
+spec = json.loads((work / f'kernels/share/jupyter/kernels/are-pixi-{core}/kernel.json').read_text())
+assert spec['argv'][0] == str(work / f'project/.pixi/envs/{core}/bin/python')
+assert spec['display_name'] == f'Python 3.{core[3:]} (Pixi JOBFS)'
 assert spec['env']['PIXI_REAL'] == sys.argv[1] + '/bin/pixi'
 assert spec['env']['PYTHONPATH'] == spec['env']['PYTHONHOME'] == ''
+assert spec['env']['PIXI_JOBFS_CORE'] == core
 assert spec['env']['PIXI_JOBFS_PROJECT'] == str(work / 'project')
+assert spec['env']['PATH'].split(':')[1] == str(work / f'project/.pixi/envs/{core}/bin')
 config = pathlib.Path(os.environ['CONFIG_FILE'])
 exec(compile(config.read_text(), str(config), 'exec'), {})
 assert os.environ['PIXI_JOBFS_PROJECT'] == str(work / 'project')
 assert os.environ['JUPYTER_PATH'].split(':')[0] == str(work / 'kernels/share/jupyter')
 assert os.environ['PATH'].split(':')[0] == str(work / 'bin')
+assert os.environ['PATH'].split(':')[1] == str(work / f'project/.pixi/envs/{core}/bin')
 assert 'PIXI_OFFLINE' not in os.environ  # ARE additions retain online access.
 PY
     module unload are-pixi/test
@@ -186,4 +194,4 @@ PY
     fi
     test ! -d "$PBS_JOBFS"
 )
-printf 'PBS and ARE runtime integration checks passed\n'
+printf 'PBS and ARE runtime integration checks passed: %s\n' "$core"

@@ -36,4 +36,16 @@ fi
 read -r job_rc < status
 [[ $job_rc == 0 && $qsub_rc == 0 ]] || { echo "PBS failed: qsub=$qsub_rc job=$job_rc" >&2; exit 1; }
 test -s artifact/archive.tar.gz && test -s artifact/archive.tar.gz.sha256
-printf 'Gadi build/test succeeded: %s\n' "$GADI_RUN_DIR"
+printf 'Gadi build/test succeeded; checking real JOBFS: %s\n' "$GADI_RUN_DIR"
+set +e
+qsub -Wblock=true -N pixi_jobfs_test -P "$GADI_PROJECT" -q normal \
+  -l "ncpus=1,mem=8GB,jobfs=16GB,walltime=00:30:00,storage=$GADI_STORAGE" \
+  -v "GADI_RUN_DIR=$GADI_RUN_DIR" -o "$GADI_RUN_DIR/logs/jobfs.out" -e "$GADI_RUN_DIR/logs/jobfs.err" \
+  "$GADI_RUN_DIR/repo/scripts/jobfs-test.pbs"
+qsub_rc=$?
+set -e
+cat "$GADI_RUN_DIR/logs/jobfs.out" "$GADI_RUN_DIR/logs/jobfs.err"
+test -f jobfs-status || { echo 'JOBFS job did not write status' >&2; exit 1; }
+read -r job_rc < jobfs-status
+[[ $job_rc == 0 && $qsub_rc == 0 ]] || { echo "JOBFS validation failed: qsub=$qsub_rc job=$job_rc" >&2; exit 1; }
+printf 'Gadi build, offline JOBFS, and kernel tests succeeded: %s\n' "$GADI_RUN_DIR"
