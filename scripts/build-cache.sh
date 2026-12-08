@@ -1,13 +1,12 @@
 #!/usr/bin/env bash
-# qsub supplies project, queue, storage, resources and GADI_RUN_DIR.
+# Build a portable package cache on the connected CI runner. Gadi validates it on JOBFS.
 set -Eeuo pipefail
 umask 022
-: "${GADI_RUN_DIR:?}"
-: "${PBS_JOBID:?}"
-repo="$GADI_RUN_DIR/repo"
-work="$GADI_RUN_DIR/work"
-artifact="$GADI_RUN_DIR/artifact"
-status="$GADI_RUN_DIR/status"
+: "${BUILD_RUN_DIR:?}"
+repo="$BUILD_RUN_DIR/repo"
+work="$BUILD_RUN_DIR/work"
+artifact="$BUILD_RUN_DIR/artifact"
+status="$BUILD_RUN_DIR/status"
 finish() { rc=$?; printf '%s\n' "$rc" > "$status"; exit "$rc"; }
 trap finish EXIT
 trap 'printf "failed line=%s command=%s\n" "$LINENO" "$BASH_COMMAND" >&2' ERR
@@ -33,30 +32,9 @@ rm -rf "$work/project/.pixi"
 tar -C "$work" -czf "$artifact/archive.tar.gz" cache project/pixi.toml project/pixi.lock
 ( cd "$artifact" && sha256sum archive.tar.gz > archive.tar.gz.sha256 && sha256sum bin/pixi > pixi.sha256 )
 
-# Exercise the batch module with the real archive in a second, offline prefix.
-# Builds use scratch (copyq need not provide JOBFS); a normal-queue JOBFS smoke
-# test remains part of release verification.
+# Runtime entry points accompany the archive; installed environments do not.
 install -m 0755 "$repo/runtime/prepare-jobfs.sh" "$repo/runtime/are-prescript.sh" \
   "$repo/runtime/select-core.sh" "$repo/runtime/pixi-jobfs-wrapper" "$repo/scripts/import-check.sh" "$artifact/bin/"
-mkdir -p "$work/modulefiles/are-pixi"
-for core in py313 py314 py315; do
-    sed -e "s|@RELEASE@|$artifact|g" -e "s|@CORE@|$core|g" "$repo/runtime/modulefile.tcl.in" > "$work/modulefiles/are-pixi/test-$core"
-    (
-        unset CONFIG_FILE
-        export PBS_JOBFS="$work/verify-$core"
-        module use "$work/modulefiles"
-        module load "are-pixi/test-$core"
-        test "$(command -v python)" = "$PIXI_JOBFS_PROJECT/.pixi/envs/$core/bin/python"
-        test "$PIXI_JOBFS_CORE" = "$core"
-        test "$PIXI_OFFLINE" = true
-        cmp "$repo/pixi.toml" "$PIXI_JOBFS_PROJECT/pixi.toml"
-        cmp "$repo/pixi.lock" "$PIXI_JOBFS_PROJECT/pixi.lock"
-        "$repo/scripts/import-check.sh" "$(command -v python)" "$core"
-        test ! -e "$PBS_JOBFS/are-pixi-$core/kernels"
-        module unload "are-pixi/test-$core"
-    )
-    rm -rf -- "$work/verify-$core"
-done
-printf 'build_and_offline_test_passed archive_bytes=%s\n' "$(stat -c %s "$artifact/archive.tar.gz")"
-[[ $work == "$GADI_RUN_DIR/work" && -d $work && ! -L $work ]]
+printf 'cache_build_passed archive_bytes=%s\n' "$(stat -c %s "$artifact/archive.tar.gz")"
+[[ $work == "$BUILD_RUN_DIR/work" && -d $work && ! -L $work ]]
 rm -rf -- "$work"

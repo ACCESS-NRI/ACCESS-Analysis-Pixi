@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Exercise real Environment Modules with a tiny fake Pixi/package installation.
-# Scientific imports and the real cache are checked by scripts/build-test.pbs.
+# Scientific imports and the real cache are checked by scripts/jobfs-test.pbs.
 set -euo pipefail
 core=${1:-py313}
 export TEST_CORE="$core"
