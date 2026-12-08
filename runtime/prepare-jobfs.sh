@@ -1,11 +1,10 @@
 #!/usr/bin/env bash
 # Install the released base for either an ARE kernel or a PBS batch job.
 set -Eeuo pipefail
-: "${PBS_JOBFS:?Allocate at least 8 GB JOBFS in your PBS job}"
+: "${PBS_JOBFS:?Allocate at least 16 GB JOBFS in your PBS job}"
 : "${PBS_JOBID:?A PBS allocation is required}"
 release=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
-work="$PBS_JOBFS/are-pixi-py312"
-project="$work/project"
+source "$release/bin/select-core.sh" "${1:-py313}"
 mkdir -p "$work"
 exec > >(tee -a "$work/startup.log") 2>&1
 exec 9>"$work/.prepare.lock"
@@ -17,7 +16,7 @@ if [[ -f $work/.ready ]]; then
         echo 'A different Pixi release is already prepared in this JOBFS; start a new job to switch releases.' >&2
         exit 1
     }
-    [[ -x $project/.pixi/envs/default/bin/python && -f $project/pixi.toml && -f $project/pixi.lock ]] || {
+    [[ -x $python && -f $project/pixi.toml && -f $project/pixi.lock ]] || {
         echo 'The prepared Pixi environment is incomplete; start a new job.' >&2
         exit 1
     }
@@ -34,6 +33,6 @@ tar -xzf "$release/archive.tar.gz" -C "$work" --no-same-owner --no-same-permissi
 export PIXI_CACHE_DIR="$work/cache" PIXI_HOME="$work/pixi-home" TMPDIR="$work/tmp"
 export XDG_CACHE_HOME="$work/xdg-cache" MPLCONFIGDIR="$work/matplotlib" PYTHONNOUSERSITE=1
 unset PYTHONPATH PYTHONHOME
-PIXI_OFFLINE=true "$release/bin/pixi" install --locked --manifest-path "$project/pixi.toml"
-"$release/bin/import-check.sh" "$project/.pixi/envs/default/bin/python"
+PIXI_OFFLINE=true "$release/bin/pixi" install --locked --manifest-path "$project/pixi.toml" --environment "$core"
+"$release/bin/import-check.sh" "$python" "$core"
 printf '%s\n' "$release" > "$work/.ready"

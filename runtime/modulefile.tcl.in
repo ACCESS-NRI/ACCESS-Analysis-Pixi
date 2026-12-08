@@ -1,7 +1,8 @@
 #%Module1.0
-module-whatis "Prepare Pixi Python 3.12 on JOBFS for ARE or single-node PBS jobs"
+module-whatis "Prepare Pixi @CORE@ on JOBFS for ARE or single-node PBS jobs"
 conflict are-pixi
 set release @RELEASE@
+set core @CORE@
 set are [expr {[info exists env(CONFIG_FILE)] && $env(CONFIG_FILE) ne ""}]
 if {[module-info mode load]} {
     foreach required {PBS_JOBID PBS_JOBFS} {
@@ -17,17 +18,18 @@ if {[module-info mode load]} {
     } else {
         set script $release/bin/prepare-jobfs.sh
     }
-    set status [system $script]
+    set status [system "$script $core"]
     if {$status != 0} {
-        error "Pixi JOBFS setup failed (exit $status); inspect the job log and \$PBS_JOBFS/are-pixi-py312/startup.log"
+        error "Pixi JOBFS setup failed (exit $status); inspect the job log and \$PBS_JOBFS/are-pixi-$core/startup.log"
     }
 }
 
 # ARE configures its kernel and terminals through CONFIG_FILE. Do not change
 # its server's Python. Batch jobs instead need these settings in their shell.
 if {!$are && [info exists env(PBS_JOBFS)] && $env(PBS_JOBFS) ne ""} {
-    set work $env(PBS_JOBFS)/are-pixi-py312
+    set work $env(PBS_JOBFS)/are-pixi-$core
     setenv PIXI_JOBFS_PROJECT $work/project
+    setenv PIXI_JOBFS_CORE $core
     setenv PIXI_REAL $release/bin/pixi
     setenv PIXI_CACHE_DIR $work/cache
     setenv PIXI_HOME $work/pixi-home
@@ -38,6 +40,6 @@ if {!$are && [info exists env(PBS_JOBFS)] && $env(PBS_JOBFS) ne ""} {
     setenv PYTHONNOUSERSITE 1
     unsetenv PYTHONPATH
     unsetenv PYTHONHOME
-    prepend-path PATH $work/project/.pixi/envs/default/bin
+    prepend-path PATH $work/project/.pixi/envs/$core/bin
     prepend-path PATH $work/bin
 }

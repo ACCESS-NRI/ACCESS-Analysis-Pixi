@@ -1,0 +1,93 @@
+#!/usr/bin/env bash
+# Real node-local JOBFS validation after the online build has completed.
+set -Eeuo pipefail
+: "${GADI_RUN_DIR:?} ${PBS_JOBID:?} ${PBS_JOBFS:?}"
+repo="$GADI_RUN_DIR/repo"
+artifact="$GADI_RUN_DIR/artifact"
+status="$GADI_RUN_DIR/jobfs-status"
+finish() { rc=$?; printf '%s\n' "$rc" > "$status"; exit "$rc"; }
+trap finish EXIT
+trap 'printf "failed line=%s command=%s\n" "$LINENO" "$BASH_COMMAND" >&2' ERR
+test "$(cat "$GADI_RUN_DIR/status")" = 0
+test ! -e "$status"
+module purge
+mkdir -p "$PBS_JOBFS/modulefiles/are-pixi"
+for core in py313 py314 py315; do
+    sed -e "s|@RELEASE@|$artifact|g" -e "s|@CORE@|$core|g" \
+      "$repo/runtime/modulefile.tcl.in" > "$PBS_JOBFS/modulefiles/are-pixi/test-$core"
+    (
+        unset CONFIG_FILE
+        module use "$PBS_JOBFS/modulefiles"
+        module load "are-pixi/test-$core"
+        test "$PIXI_JOBFS_CORE" = "$core"
+        test "$(command -v python)" = "$PIXI_JOBFS_PROJECT/.pixi/envs/$core/bin/python"
+        test "$PIXI_OFFLINE" = true
+        "$repo/scripts/import-check.sh" "$(command -v python)" "$core"
+        python - "$core" <<'PY'
+import os, pathlib, sys, tempfile
+import numpy as np, pandas as pd, xarray as xr
+from scipy.linalg import solve
+from sklearn.linear_model import LinearRegression
+core = sys.argv[1]
+x = np.arange(6, dtype=float)
+assert np.allclose(solve(np.eye(2), [2., 3.]), [2., 3.])
+assert np.isclose(LinearRegression().fit(x.reshape(-1, 1), 2*x+1).coef_[0], 2)
+ds = xr.Dataset({'sample': ('time', x)}, coords={'time': pd.date_range('2026-01-01', periods=6)})
+with tempfile.TemporaryDirectory(dir=os.environ['TMPDIR']) as tmp:
+    path = pathlib.Path(tmp)
+    ds.to_zarr(path / 'sample.zarr', zarr_format=2)
+    with xr.open_zarr(path / 'sample.zarr') as restored:
+        xr.testing.assert_equal(ds, restored.load())
+    engine = 'netcdf4' if core != 'py315' else 'scipy'
+    ds.to_netcdf(path / 'sample.nc', engine=engine)
+    with xr.open_dataset(path / 'sample.nc', engine=engine) as restored:
+        xr.testing.assert_equal(ds, restored.load())
+if core != 'py315':
+    import intake
+    catalog = intake.cat.access_nri
+    assert len(catalog) > 0
+    print('Gadi catalog entries:', len(catalog))
+print('numerics and Zarr/NetCDF round trips passed:', core)
+PY
+        if [[ $core == py313 ]]; then
+            moppy-cmorise --help > "$GADI_RUN_DIR/logs/moppy-help.txt"
+        fi
+        module unload "are-pixi/test-$core"
+        # The same real environment must also work as an ARE notebook kernel.
+        export CONFIG_FILE="$PBS_JOBFS/jupyter-$core.py"
+        : > "$CONFIG_FILE"
+        module load "are-pixi/test-$core"
+        "$PBS_JOBFS/are-pixi-$core/project/.pixi/envs/$core/bin/python" - "$core" <<'PY'
+import json, os, pathlib, sys
+core = sys.argv[1]
+config = pathlib.Path(os.environ['CONFIG_FILE'])
+exec(compile(config.read_text(), str(config), 'exec'), {})
+assert os.environ['PIXI_JOBFS_CORE'] == core
+from jupyter_client import KernelManager
+manager = KernelManager(kernel_name=f'are-pixi-{core}')
+client = None
+try:
+    manager.start_kernel(cwd=os.environ['TMPDIR'])
+    client = manager.blocking_client()
+    client.start_channels()
+    client.wait_for_ready(timeout=60)
+    code = f'import sys, os; assert sys.version_info[:2] == (3, {core[3:]}); assert os.environ["PIXI_JOBFS_CORE"] == {core!r}; import numpy, scipy, pandas, xarray, sklearn, zarr; print(sys.executable)'
+    if core != 'py315':
+        code += '; import intake, access_nri_intake'
+    if core == 'py313':
+        code += '; import access_moppy'
+    reply = client.execute_interactive(code, timeout=60)
+    assert reply['content']['status'] == 'ok', reply
+finally:
+    if manager.has_kernel:
+        manager.shutdown_kernel(now=True)
+    if client is not None:
+        client.stop_channels()
+print('ARE kernel execution passed:', core)
+PY
+        module unload "are-pixi/test-$core"
+    )
+    # Keep the 16 GB allocation bounded while testing all three choices.
+    rm -rf -- "$PBS_JOBFS/are-pixi-$core"
+done
+printf 'all_core_jobfs_checks_passed job=%s host=%s\n' "$PBS_JOBID" "$(hostname)"
