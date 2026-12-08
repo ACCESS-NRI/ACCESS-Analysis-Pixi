@@ -12,6 +12,8 @@ if core in ('py313', 'py314'):
     import intake, access_nri_intake, intake_esm, netCDF4
     # Check catalog registration without opening Gadi data or making a network request.
     assert any(ep.name == 'access_nri' for ep in entry_points(group='intake.catalogs'))
+    # Exercise discovery too: importing Intake alone misses its distutils path.
+    assert 'access_nri' in list(intake.cat)
 if core == 'py313':
     import access_moppy
     assert entry_points(group='console_scripts', name='moppy-cmorise')

@@ -20,7 +20,7 @@ assert manifest['environments']['default'] == manifest['environments']['py313']
 assert manifest['environments']['py313']['features'] == ['py313', 'catalog']
 assert manifest['environments']['py314'] == ['py314', 'catalog']
 assert manifest['environments']['py315'] == ['py315']
-assert set(manifest['feature']['catalog']['dependencies']) == {'intake', 'access-nri-intake'}
+assert set(manifest['feature']['catalog']['dependencies']) == {'intake', 'access-nri-intake', 'setuptools'}
 assert 'access-moppy' in manifest['feature']['py313']['dependencies']
 for core in ('py313', 'py314', 'py315'):
     assert manifest['feature'][core]['dependencies']['python'] == f'3.{core[3:]}.*'
