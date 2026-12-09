@@ -32,6 +32,8 @@ done
 test "$(readlink "$root/modulefiles/are-pixi/current")" = "r-$second"
 test -x "$root/releases/r-$second/bin/prepare-jobfs.sh"
 test -x "$root/releases/r-$second/bin/select-core.sh"
+cmp "$repo/runtime/install-usage.py" "$root/releases/r-$second/bin/install-usage.py"
+cmp "$repo/runtime/_access_pixi_usage.py" "$root/releases/r-$second/bin/_access_pixi_usage.py"
 module use "$temp/public"
 check_selectors() {
     local expected=$1 core

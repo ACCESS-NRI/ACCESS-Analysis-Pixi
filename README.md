@@ -71,6 +71,16 @@ If you want a record of your package choices, copy `$PIXI_JOBFS_PROJECT/pixi.tom
 
 ## For maintainers
 
+Usage counts record when an NCI account starts Python in a Pixi environment,
+including an ARE kernel or a batch script. Only the account, UTC timestamp and
+release are logged; the environment is identified by `are-pixi-py313`,
+`are-pixi-py314` or `are-pixi-py315`. Repeated starts and different releases do
+not increase the unique-user count. Setup checks are excluded. Logs persist on
+xp65, and a logging failure does not prevent analysis from running.
+The existing XP65 Grafana dashboard has two Pixi panels: unique users overall
+and per environment, for the selected time range. See
+[usage tracking setup](docs/usage-tracking.md) for permissions and ingestion.
+
 The shared cache is built on the GitHub runner from the checked-in manifest and lock file, tested offline on Gadi JOBFS, and deployed as a versioned release. The `are-pixi/current` module points to the active release; older versioned modules remain available. See the [deployment and rollback guide](docs/deployment.md) for GitHub Actions setup, Gadi requirements, release verification, and base package updates.
 
 Run `bash scripts/check.sh` for local manifest, pin, and shell checks, and `bash tests/wrapper.sh` for session package additions. With Environment Modules installed (or `MODULES_INIT` set to its Bash initialization script), run `for core in py313 py314 py315; do bash tests/runtime.sh "$core"; done` to test batch and ARE selection using a small fake package installer. The protected Gadi checks build all three cores, install each offline on real JOBFS, test numerical operations and Zarr/NetCDF round trips, open the Gadi catalog where included, and execute each ARE kernel. A release is promoted only after all three pass.

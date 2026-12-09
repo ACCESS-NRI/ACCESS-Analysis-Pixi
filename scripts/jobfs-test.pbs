@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Real node-local JOBFS validation after the online build has completed.
 set -Eeuo pipefail
+export ACCESS_PIXI_USAGE_DISABLED=1
 : "${GADI_RUN_DIR:?} ${PBS_JOBID:?} ${PBS_JOBFS:?}"
 repo="$GADI_RUN_DIR/repo"
 artifact="$GADI_RUN_DIR/artifact"
@@ -17,6 +18,8 @@ for core in py313 py314 py315; do
       "$repo/runtime/modulefile.tcl.in" > "$PBS_JOBFS/modulefiles/are-pixi/test-$core"
     (
         unset CONFIG_FILE
+        export ACCESS_PIXI_USAGE_ROOT="$GADI_RUN_DIR/logs/pixi-usage/$core/batch"
+        mkdir -p "$ACCESS_PIXI_USAGE_ROOT/are-pixi-$core"
         module use "$PBS_JOBFS/modulefiles"
         module load "are-pixi/test-$core"
         test "$PIXI_JOBFS_CORE" = "$core"
@@ -52,11 +55,31 @@ PY
         if [[ $core == py313 ]]; then
             moppy-cmorise --help > "$GADI_RUN_DIR/logs/moppy-help.txt"
         fi
+        # Only explicit telemetry checks lift suppression, and their records
+        # stay in this run's scratch logs rather than production usage counts.
+        test ! -e "$ACCESS_PIXI_USAGE_ROOT/are-pixi-$core/$(id -un)/imports.jsonl"
+        for attempt in 1 2; do
+            ACCESS_PIXI_USAGE_DISABLED=0 python - "$core" <<'PY'
+import json, os, pathlib, pwd, sys
+core = sys.argv[1]
+user = pwd.getpwuid(os.getuid()).pw_name
+log = pathlib.Path(os.environ['ACCESS_PIXI_USAGE_ROOT']) / f'are-pixi-{core}' / user / 'imports.jsonl'
+records = [json.loads(line) for line in log.read_text().splitlines()]
+assert len(records) == 1, records
+assert records[0]['user'] == user
+assert set(records[0]) == {'timestamp', 'user', 'release'}
+print('batch usage tracking passed:', core)
+PY
+        done
         module unload "are-pixi/test-$core"
         # The same real environment must also work as an ARE notebook kernel.
+        rm -rf -- "$PBS_JOBFS/are-pixi-$core/project/.pixi/envs/$core/.access-pixi-usage"
+        export ACCESS_PIXI_USAGE_ROOT="$GADI_RUN_DIR/logs/pixi-usage/$core/are"
+        mkdir -p "$ACCESS_PIXI_USAGE_ROOT/are-pixi-$core"
         export CONFIG_FILE="$PBS_JOBFS/jupyter-$core.py"
         : > "$CONFIG_FILE"
         module load "are-pixi/test-$core"
+        test ! -e "$ACCESS_PIXI_USAGE_ROOT/are-pixi-$core/$(id -un)/imports.jsonl"
         "$PBS_JOBFS/are-pixi-$core/project/.pixi/envs/$core/bin/python" - "$core" <<'PY'
 import json, os, pathlib, sys
 core = sys.argv[1]
@@ -67,7 +90,8 @@ from jupyter_client import KernelManager
 manager = KernelManager(kernel_name=f'are-pixi-{core}')
 client = None
 try:
-    manager.start_kernel(cwd=os.environ['TMPDIR'])
+    manager.start_kernel(cwd=os.environ['TMPDIR'],
+                         env={**os.environ, 'ACCESS_PIXI_USAGE_DISABLED': '0'})
     client = manager.blocking_client()
     client.start_channels()
     client.wait_for_ready(timeout=60)
@@ -84,6 +108,12 @@ finally:
     if client is not None:
         client.stop_channels()
 print('ARE kernel execution passed:', core)
+import pwd
+user = pwd.getpwuid(os.getuid()).pw_name
+log = pathlib.Path(os.environ['ACCESS_PIXI_USAGE_ROOT']) / f'are-pixi-{core}' / user / 'imports.jsonl'
+records = [json.loads(line) for line in log.read_text().splitlines()]
+assert len(records) == 1 and records[0]['user'] == user, records
+print('ARE usage tracking passed:', core)
 PY
         module unload "are-pixi/test-$core"
     )

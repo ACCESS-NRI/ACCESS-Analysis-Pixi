@@ -38,5 +38,7 @@ runtime = pathlib.Path('runtime/are-prescript.sh').read_text()
 start = runtime.index("<<'PY'\n") + len("<<'PY'\n")
 end = runtime.index('\nPY', start)
 compile(runtime[start:end], 'runtime/are-prescript.sh:embedded-python', 'exec')
+for path in pathlib.Path('runtime').glob('*.py'):
+    compile(path.read_text(), str(path), 'exec')
 print('manifest, lock and shell syntax OK')
 PY

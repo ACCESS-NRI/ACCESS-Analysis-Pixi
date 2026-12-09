@@ -18,11 +18,14 @@ TEST_PYTHON=$(command -v python3)
 export TEST_INSTALLS="$temp/installs"
 export TEST_IMPORTS="$temp/imports"
 export TEST_PYTHON_SHIM="$temp/python"
+export ACCESS_PIXI_USAGE_ROOT="$temp/usage"
+mkdir -p "$ACCESS_PIXI_USAGE_ROOT/are-pixi-$core"
 : > "$TEST_INSTALLS"
 : > "$TEST_IMPORTS"
 release="$temp/release"
 mkdir -p "$release/bin" "$temp/contents/project" "$temp/contents/cache" "$temp/modulefiles/are-pixi"
 cp "$repo/runtime/prepare-jobfs.sh" "$repo/runtime/are-prescript.sh" "$repo/runtime/pixi-jobfs-wrapper" "$repo/runtime/select-core.sh" "$release/bin/"
+cp "$repo/runtime/install-usage.py" "$repo/runtime/_access_pixi_usage.py" "$release/bin/"
 cp "$repo/pixi.toml" "$repo/pixi.lock" "$temp/contents/project/"
 printf 'cached package fixture\n' > "$temp/contents/cache/package"
 tar -C "$temp/contents" -czf "$release/archive.tar.gz" cache project
@@ -37,7 +40,9 @@ printf 'install\n' >> "$TEST_INSTALLS"
 [[ ${TEST_FAIL_INSTALL:-0} != 1 ]] || exit 17
 manifest=$4
 [[ $5 == --environment && $6 == "$TEST_CORE" ]]
-mkdir -p "${manifest%/*}/.pixi/envs/$TEST_CORE/bin"
+"$TEST_PYTHON" -m venv --without-pip "${manifest%/*}/.pixi/envs/$TEST_CORE"
+ln -s "$TEST_PYTHON" "${manifest%/*}/.pixi/envs/$TEST_CORE/bin/python-real"
+rm "${manifest%/*}/.pixi/envs/$TEST_CORE/bin/python"
 cp "$TEST_PYTHON_SHIM" "${manifest%/*}/.pixi/envs/$TEST_CORE/bin/python"
 ln -sf python "${manifest%/*}/.pixi/envs/$TEST_CORE/bin/python3"
 SH
@@ -56,7 +61,7 @@ spec.write_text(json.dumps({'argv': [sys.argv[1], '-m', 'ipykernel_launcher', '-
                            'display_name': args[args.index('--display-name') + 1]}))
 PY
 else
-    exec "$TEST_PYTHON" "$@"
+    exec "$(dirname "$0")/python-real" "$@"
 fi
 SH
 cat > "$release/bin/import-check.sh" <<'SH'
@@ -64,6 +69,7 @@ cat > "$release/bin/import-check.sh" <<'SH'
 set -euo pipefail
 printf 'imports\n' >> "$TEST_IMPORTS"
 [[ ${TEST_FAIL_IMPORT:-0} != 1 ]] || exit 18
+[[ $ACCESS_PIXI_USAGE_DISABLED == 1 ]]
 "$1" -c 'import os; assert os.environ["PYTHONNOUSERSITE"] == "1"'
 SH
 chmod 755 "$release/bin/"* "$TEST_PYTHON_SHIM"
@@ -95,7 +101,10 @@ test ! -s "$TEST_INSTALLS"
     test "$PIXI_REAL" = "$release/bin/pixi"
     test "$PIXI_OFFLINE" = true
     test -z "${PYTHONPATH+x}${PYTHONHOME+x}"
+    test -z "$(find "$ACCESS_PIXI_USAGE_ROOT" -name imports.jsonl -print)"
     python -c 'import os; assert os.environ["PIXI_CACHE_DIR"].startswith(os.environ["PBS_JOBFS"])'
+    user=$(id -un)
+    test "$(wc -l < "$ACCESS_PIXI_USAGE_ROOT/are-pixi-$core/$user/imports.jsonl")" -eq 1
     test ! -e "$PBS_JOBFS/are-pixi-$core/kernels"
     test -s "$PBS_JOBFS/are-pixi-$core/startup.log"
     printf '\n# user addition\n' >> "$PIXI_JOBFS_PROJECT/pixi.toml"
@@ -159,9 +168,12 @@ cp -a "$release" "$temp/other-release"
 
 (
     export PBS_JOBID=are-test PBS_JOBFS="$temp/are" CONFIG_FILE="$temp/jupyter.py"
+    export ACCESS_PIXI_USAGE_ROOT="$temp/are-usage"
+    mkdir -p "$ACCESS_PIXI_USAGE_ROOT/are-pixi-$core"
     : > "$CONFIG_FILE"
     server_path=$PATH
     module load are-pixi/test
+    test -z "$(find "$ACCESS_PIXI_USAGE_ROOT" -name imports.jsonl -print)"
     test "$PATH" = "$server_path"
     test -z "${PIXI_JOBFS_PROJECT+x}"
     "$TEST_PYTHON" - "$release" <<'PY'
@@ -183,6 +195,13 @@ assert os.environ['JUPYTER_PATH'].split(':')[0] == str(work / 'kernels/share/jup
 assert os.environ['PATH'].split(':')[0] == str(work / 'bin')
 assert os.environ['PATH'].split(':')[1] == str(work / f'project/.pixi/envs/{core}/bin')
 assert 'PIXI_OFFLINE' not in os.environ  # ARE additions retain online access.
+# Launch the interpreter from the generated kernel spec, with its actual env.
+import subprocess
+subprocess.run([spec['argv'][0], '-c', 'print("kernel interpreter started")'],
+               env={**os.environ, **spec['env']}, check=True)
+import pwd
+log = pathlib.Path(os.environ['ACCESS_PIXI_USAGE_ROOT']) / f'are-pixi-{core}' / pwd.getpwuid(os.getuid()).pw_name / 'imports.jsonl'
+assert len(log.read_text().splitlines()) == 1
 PY
     module unload are-pixi/test
     test "$PATH" = "$server_path"

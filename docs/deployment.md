@@ -61,6 +61,12 @@ For the trial PR, approve the `gadi-pr` environment request after reviewing the 
 
 ## 5. Make the first release
 
+Before the first release with usage tracking, have an xp65 maintainer run
+`bash scripts/init-usage-logs.sh` on Gadi and include `are-pixi-*` in the existing
+dashboard log synchronization. This provisions the three Pixi log directories
+with permissions for ordinary users. See [usage tracking](usage-tracking.md)
+for verification and the existing Grafana ingestion step.
+
 Once the PR test, Gadi permissions, production root and GitHub protection are verified, set the **repository variable** `GADI_DEPLOY_ENABLED` to `true`. In **Actions → ACCESS-Analysis-Pixi build and release → Run workflow**, choose `main` and run it. Approve the `gadi-production` environment request after reviewing the commit. Manual runs are available because the workflow declares `workflow_dispatch` ([GitHub manual-run guide](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow)).
 
 The production workflow rebuilds the checked-in lock on its runner and tests it in its own Gadi allocation, then publishes `<GADI_DEPLOY_ROOT>/releases/r-<full-main-commit-SHA>` and atomically points `<GADI_DEPLOY_ROOT>/modulefiles/are-pixi/current` at that version. It does not copy the PR artifact. Verify on Gadi:
