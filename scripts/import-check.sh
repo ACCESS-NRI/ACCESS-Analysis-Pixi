@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+export ACCESS_PIXI_USAGE_DISABLED=1
 "${1:?Python path required}" - "${2:-py313}" <<'PY'
 from importlib.metadata import distribution, entry_points, version
 from packaging.requirements import Requirement

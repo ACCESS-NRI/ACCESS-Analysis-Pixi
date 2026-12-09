@@ -15,9 +15,9 @@ exec > >(tee -a "$work/startup.log") 2>&1
 export PIXI_CACHE_DIR="$work/cache" PIXI_HOME="$work/pixi-home" TMPDIR="$work/tmp" XDG_CACHE_HOME="$work/xdg-cache"
 export MPLCONFIGDIR="$work/matplotlib" PYTHONNOUSERSITE=1
 unset PYTHONPATH PYTHONHOME
-"$python" -m ipykernel install --prefix "$work/kernels" \
+ACCESS_PIXI_USAGE_DISABLED=1 "$python" -m ipykernel install --prefix "$work/kernels" \
   --name "$kernel" --display-name "Python $python_version (Pixi JOBFS)"
-"$python" - "$work" "$kernel_root" "$kernel" "$CONFIG_FILE" "$release" "$core" <<'PY'
+ACCESS_PIXI_USAGE_DISABLED=1 "$python" - "$work" "$kernel_root" "$kernel" "$CONFIG_FILE" "$release" "$core" <<'PY'
 import json, os, pathlib, sys
 work, kernel_root, kernel, config_file, release, core = sys.argv[1:]
 project = pathlib.Path(work) / 'project'

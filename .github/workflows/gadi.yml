@@ -23,6 +23,7 @@ jobs:
         if: github.event_name == 'pull_request'
         run: test '${{ github.event.pull_request.head.repo.full_name }}' = "$GITHUB_REPOSITORY"
       - run: bash scripts/check.sh
+      - run: python3 tests/usage.py
       - name: Install Environment Modules for runtime integration checks
         run: sudo apt-get update && sudo apt-get install -y environment-modules
       - run: for core in py313 py314 py315; do bash tests/runtime.sh "$core"; done

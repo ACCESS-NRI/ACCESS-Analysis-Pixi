@@ -22,7 +22,7 @@ chmod 755 "$artifact/bin/pixi"
 cp "$repo/pixi.toml" "$work/project/pixi.toml"
 cp "$repo/pixi.lock" "$work/project/pixi.lock"
 export PIXI_CACHE_DIR="$work/cache" PIXI_HOME="$work/pixi-home" TMPDIR="$work/tmp" XDG_CACHE_HOME="$work/xdg"
-export PYTHONNOUSERSITE=1
+export PYTHONNOUSERSITE=1 ACCESS_PIXI_USAGE_DISABLED=1
 unset PYTHONPATH PYTHONHOME PIXI_OFFLINE
 for core in py313 py314 py315; do
     "$artifact/bin/pixi" install --locked --manifest-path "$work/project/pixi.toml" --environment "$core"
@@ -35,6 +35,7 @@ tar -C "$work" -czf "$artifact/archive.tar.gz" cache project/pixi.toml project/p
 # Runtime entry points accompany the archive; installed environments do not.
 install -m 0755 "$repo/runtime/prepare-jobfs.sh" "$repo/runtime/are-prescript.sh" \
   "$repo/runtime/select-core.sh" "$repo/runtime/pixi-jobfs-wrapper" "$repo/scripts/import-check.sh" "$artifact/bin/"
+install -m 0644 "$repo/runtime/install-usage.py" "$repo/runtime/_access_pixi_usage.py" "$artifact/bin/"
 printf 'cache_build_passed archive_bytes=%s\n' "$(stat -c %s "$artifact/archive.tar.gz")"
 [[ $work == "$BUILD_RUN_DIR/work" && -d $work && ! -L $work ]]
 rm -rf -- "$work"

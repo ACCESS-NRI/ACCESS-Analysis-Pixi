@@ -33,6 +33,8 @@ tar -xzf "$release/archive.tar.gz" -C "$work" --no-same-owner --no-same-permissi
 export PIXI_CACHE_DIR="$work/cache" PIXI_HOME="$work/pixi-home" TMPDIR="$work/tmp"
 export XDG_CACHE_HOME="$work/xdg-cache" MPLCONFIGDIR="$work/matplotlib" PYTHONNOUSERSITE=1
 unset PYTHONPATH PYTHONHOME
-PIXI_OFFLINE=true "$release/bin/pixi" install --locked --manifest-path "$project/pixi.toml" --environment "$core"
-"$release/bin/import-check.sh" "$python" "$core"
+ACCESS_PIXI_USAGE_DISABLED=1 PIXI_OFFLINE=true "$release/bin/pixi" install --locked --manifest-path "$project/pixi.toml" --environment "$core"
+ACCESS_PIXI_USAGE_DISABLED=1 "$release/bin/import-check.sh" "$python" "$core"
+ACCESS_PIXI_USAGE_DISABLED=1 "$python" "$release/bin/install-usage.py" \
+  "$core" "$project/.pixi/envs/$core" "$release"
 printf '%s\n' "$release" > "$work/.ready"
