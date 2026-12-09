@@ -77,53 +77,84 @@ print('batch usage tracking passed:', core)
 PY
         done
         module unload "are-pixi/test-$core"
-        # The same real environment must also work as an ARE notebook kernel.
-        rm -rf -- "$PBS_JOBFS/are-pixi-$core/project/.pixi/envs/$core/.access-pixi-usage"
-        export ACCESS_PIXI_USAGE_ROOT="$GADI_RUN_DIR/logs/pixi-usage/$core/are"
-        mkdir -p "$ACCESS_PIXI_USAGE_ROOT/are-pixi-$core"
-        export CONFIG_FILE="$PBS_JOBFS/jupyter-$core.py"
-        : > "$CONFIG_FILE"
-        module load "are-pixi/test-$core"
-        test ! -e "$ACCESS_PIXI_USAGE_ROOT/are-pixi-$core/$(id -un)/imports.jsonl"
-        "$PBS_JOBFS/are-pixi-$core/project/.pixi/envs/$core/bin/python" - "$core" <<'PY'
-import json, os, pathlib, sys
-core = sys.argv[1]
+    )
+    saved_project=$(readlink -e "$PBS_JOBFS/are-pixi-$core/project")
+    rm -rf -- "$PBS_JOBFS/are-pixi-$core"
+    cmp "$repo/pixi.toml" "$saved_project/pixi.toml"
+    cmp "$repo/pixi.lock" "$saved_project/pixi.lock"
+    test ! -e "$saved_project/.pixi/envs"
+done
+
+# One ARE module load must expose all three kernels in the same live session.
+# Keep them installed and running together to verify the real JOBFS footprint.
+export ACCESS_PIXI_USAGE_ROOT="$GADI_RUN_DIR/logs/pixi-usage/are"
+for core in py313 py314 py315; do
+    mkdir -p "$ACCESS_PIXI_USAGE_ROOT/are-pixi-$core"
+done
+export CONFIG_FILE="$PBS_JOBFS/jupyter-all.py"
+: > "$CONFIG_FILE"
+module use "$PBS_JOBFS/modulefiles"
+module load are-pixi/test-py313
+test ! -e "$PBS_JOBFS/are-pixi-py314/.ready"
+test ! -e "$PBS_JOBFS/are-pixi-py315/.ready"
+test -z "$(find "$ACCESS_PIXI_USAGE_ROOT" -name imports.jsonl -print)"
+"$PBS_JOBFS/are-pixi-py313/project/.pixi/envs/py313/bin/python" <<'PY'
+import json, os, pathlib, pwd
+from traitlets.config import Config
 config = pathlib.Path(os.environ['CONFIG_FILE'])
-exec(compile(config.read_text(), str(config), 'exec'), {})
-assert os.environ['PIXI_JOBFS_CORE'] == core
+settings = Config()
+exec(compile(config.read_text(), str(config), 'exec'), {'get_config': lambda: settings})
+assert settings.MappingKernelManager.kernel_info_timeout == 180
+assert settings.MappingKernelManager.default_kernel_name == 'are-pixi-py313'
+assert os.environ['PIXI_JOBFS_CORE'] == 'py313'
 assert pathlib.Path(os.environ['PIXI_SESSION_PROJECT']).is_relative_to(os.environ['PIXI_SESSION_ROOT'])
 from jupyter_client import KernelManager
-manager = KernelManager(kernel_name=f'are-pixi-{core}')
-client = None
+from jupyter_client.kernelspec import KernelSpecManager
+cores = ('py313', 'py314', 'py315')
+assert {f'are-pixi-{core}' for core in cores} <= KernelSpecManager().find_kernel_specs().keys()
+print('all three ARE kernels visible after one module load')
+managers, clients = [], []
 try:
-    manager.start_kernel(cwd=os.environ['TMPDIR'],
-                         env={**os.environ, 'ACCESS_PIXI_USAGE_DISABLED': '0'})
-    client = manager.blocking_client()
-    client.start_channels()
-    client.wait_for_ready(timeout=60)
-    code = f'import sys, os; assert sys.version_info[:2] == (3, {core[3:]}); assert os.environ["PIXI_JOBFS_CORE"] == {core!r}; import numpy, scipy, pandas, xarray, sklearn, zarr; print(sys.executable)'
-    if core != 'py315':
-        code += '; import intake, access_nri_intake'
-    if core == 'py313':
-        code += '; import access_moppy'
-    reply = client.execute_interactive(code, timeout=60)
-    assert reply['content']['status'] == 'ok', reply
+    for core in cores:
+        manager = KernelManager(kernel_name=f'are-pixi-{core}')
+        managers.append(manager)
+        manager.start_kernel(cwd=os.environ['TMPDIR'],
+                             env={**os.environ, 'ACCESS_PIXI_USAGE_DISABLED': '0'})
+        client = manager.blocking_client()
+        clients.append(client)
+        client.start_channels()
+        client.wait_for_ready(timeout=180)
+        code = f'import sys, os, pathlib; assert sys.version_info[:2] == (3, {core[3:]}); assert os.environ["PIXI_JOBFS_CORE"] == {core!r}; import numpy, scipy, pandas, xarray, sklearn, zarr; print(sys.executable)'
+        code += '; assert pathlib.Path(os.environ["PIXI_SESSION_PROJECT"]).is_relative_to(os.environ["PIXI_SESSION_ROOT"]); assert pathlib.Path(sys.prefix).resolve().is_relative_to(os.environ["PBS_JOBFS"])'
+        if core != 'py315':
+            code += '; import intake, access_nri_intake; assert len(intake.cat.access_nri) > 0'
+        if core == 'py313':
+            code += '; import access_moppy'
+        reply = client.execute_interactive(code, timeout=60)
+        assert reply['content']['status'] == 'ok', reply
+        print('ARE kernel execution passed:', core)
+    assert all(manager.is_alive() for manager in managers)
+    user = pwd.getpwuid(os.getuid()).pw_name
+    caches = []
+    for core in cores:
+        work = pathlib.Path(os.environ['PBS_JOBFS']) / f'are-pixi-{core}'
+        caches.append((work / 'cache').resolve())
+        log = pathlib.Path(os.environ['ACCESS_PIXI_USAGE_ROOT']) / f'are-pixi-{core}' / user / 'imports.jsonl'
+        records = [json.loads(line) for line in log.read_text().splitlines()]
+        assert len(records) == 1 and records[0]['user'] == user, records
+        print('ARE usage tracking passed:', core)
+    assert len(set(caches)) == 1
+    print('three simultaneous ARE kernels passed with one shared cache')
 finally:
-    if manager.has_kernel:
-        manager.shutdown_kernel(now=True)
-    if client is not None:
+    for manager in managers:
+        if manager.has_kernel:
+            manager.shutdown_kernel(now=True)
+    for client in clients:
         client.stop_channels()
-print('ARE kernel execution passed:', core)
-import pwd
-user = pwd.getpwuid(os.getuid()).pw_name
-log = pathlib.Path(os.environ['ACCESS_PIXI_USAGE_ROOT']) / f'are-pixi-{core}' / user / 'imports.jsonl'
-records = [json.loads(line) for line in log.read_text().splitlines()]
-assert len(records) == 1 and records[0]['user'] == user, records
-print('ARE usage tracking passed:', core)
 PY
-        module unload "are-pixi/test-$core"
-    )
-    # Keep the 16 GB allocation bounded while testing all three choices.
+module unload are-pixi/test-py313
+du -sh "$PBS_JOBFS/are-pixi-shared" "$PBS_JOBFS/are-pixi-py313" "$PBS_JOBFS/are-pixi-py314" "$PBS_JOBFS/are-pixi-py315"
+for core in py313 py314 py315; do
     saved_project=$(readlink -e "$PBS_JOBFS/are-pixi-$core/project")
     rm -rf -- "$PBS_JOBFS/are-pixi-$core"
     cmp "$repo/pixi.toml" "$saved_project/pixi.toml"

@@ -6,11 +6,13 @@ Choose a core environment, then tailor your dependency stack with [Pixi](https:/
 
 The cores cover Python **3.13, 3.14, and 3.15**, the released versions within the [SPEC 0](https://scientific-python.org/specs/spec-0000/) support window as reviewed on **9 December 2026**. Every core includes NumPy, SciPy, pandas, xarray, Matplotlib, scikit-image, scikit-learn, NetworkX, IPython, Jupyter kernel support, and Zarr.
 
-| Core | ARE/PBS module | ACCESS-NRI Intake catalog | MOPPy |
+| Core | PBS core / ARE terminal default | ACCESS-NRI Intake catalog | MOPPy |
 | --- | --- | --- | --- |
 | Python 3.13 (default) | `are-pixi/current` or `are-pixi/current-py313` | Included | Included |
 | Python 3.14 | `are-pixi/current-py314` | Included | Unavailable upstream |
 | Python 3.15 | `are-pixi/current-py315` | Unavailable upstream | Unavailable upstream |
+
+In ARE, **any one of these modules exposes all three notebook kernels**. Choose Python 3.13, 3.14, or 3.15 from JupyterLab's kernel selector; the module suffix selects the terminal's default Python.
 
 MOPPy currently requires Python `<3.14`. The Intake catalog requires pandas `<3`, whose published builds do not support Python 3.15. Consequently, **3.13 is the complete ACCESS core**, 3.14 includes the catalog, and 3.15 provides the scientific core only. These restrictions come from the published [MOPPy](https://pypi.org/project/access-moppy/) and [catalog](https://pypi.org/project/access-nri-intake/) dependencies; recheck them when updating the bases.
 
@@ -23,11 +25,13 @@ From a checkout, select a core with `pixi run -e py314 python` (or `py313`/`py31
 In the ARE JupyterLab form:
 
 1. Choose a project that can read the installed Pixi release. Include that release's `gdata` project and any projects containing your data in **Storage**.
-2. Request at least **16 GB JOBFS** for the shared cache and selected installation, plus space for your analysis. Leave the Python/Conda virtual environment fields and **Pre-script** empty.
-3. Set **Module directories** to `/g/data/xp65/public/modules` and **Modules** to the desired module from the table above, for example `are-pixi/current-py314`.
-4. Start JupyterLab and select the matching kernel, for example **Python 3.14 (Pixi JOBFS)**.
+2. Request at least **16 GB JOBFS** for the shared cache and core installations, plus space for your analysis. Leave the Python/Conda virtual environment fields and **Pre-script** empty.
+3. Set **Module directories** to `/g/data/xp65/public/modules` and **Modules** to `are-pixi/current`.
+4. Start JupyterLab and choose **Python 3.13 (Pixi JOBFS)**, **Python 3.14 (Pixi JOBFS)**, or **Python 3.15 (Pixi JOBFS)** for each notebook.
 
-The module unpacks the shared package cache onto your allocation's JOBFS and installs only the selected core. Your notebook then uses that private copy. Its `pixi.toml` and `pixi.lock` are automatically kept in `~/pixi-sessions` on persistent storage; no copying before logout is needed. If the kernel is missing, check the ARE job log and `$PBS_JOBFS/are-pixi-py314/startup.log` (substitute your core) for the startup error. The catalog additionally needs `gdata/xp65` and the storage projects containing the data you want to read; installation does not grant data access.
+The module prepares the terminal's default core at startup and lists all three kernels. Other cores are installed offline when their first notebook starts, so the first launch can take longer. Notebooks using different Python versions can run together. All cores share one package cache on JOBFS, with separate installed environments and package choices. Each core's `pixi.toml` and `pixi.lock` are automatically kept in `~/pixi-sessions` on persistent storage; no copying before logout is needed. Use `are-pixi/current-py314` or `are-pixi/current-py315` if you also want that version as the terminal default. Existing ARE sessions need a new allocation to receive the updated kernel menu.
+
+If a kernel fails to start, check the ARE job log and `$PBS_JOBFS/are-pixi-py314/startup.log` (substitute your core). The catalog additionally needs `gdata/xp65` and the storage projects containing the data you want to read; installation does not grant data access.
 
 ## Run a PBS batch job
 
@@ -61,6 +65,8 @@ pixi add --pypi humanize
 
 In a notebook cell, prefix the command with `!`, for example `!pixi add seaborn`. The first terminal command above adds a conda package; `--pypi` adds a PyPI package. The included `pixi` wrapper directs these commands to your session's persistent manifest and selected Python feature, then installs only that core on JOBFS. You do not need to edit this repository or create a separate project. An explicit `--manifest-path` uses ordinary Pixi behavior. For other Pixi commands, specify the saved manifest and environment explicitly, for example `pixi run --manifest-path "$PIXI_SESSION_PROJECT/pixi.toml" -e "$PIXI_JOBFS_CORE" python`. If you add or replace a package that is already imported, restart the notebook kernel before using the new version.
 
+Notebook commands target that notebook's kernel: `!pixi add` in Python 3.14 updates only its saved project. Terminal commands target the module's default core, which is Python 3.13 for `are-pixi/current`.
+
 Additions need network access and must be available for the platform with compatible dependencies. ARE sessions are expected to have network access for this step; ordinary PBS jobs often do not. The pinned base is installed offline, so starting an ARE session does not depend on a package download.
 
 ## Keep or share your additions
@@ -89,4 +95,4 @@ and per environment, for the selected time range. See
 
 The shared cache is built on the GitHub runner from the checked-in manifest and lock file, tested offline on Gadi JOBFS, and deployed as a versioned release. The `are-pixi/current` module points to the active release; older versioned modules remain available. See the [deployment and rollback guide](docs/deployment.md) for GitHub Actions setup, Gadi requirements, release verification, and base package updates.
 
-Run `bash scripts/check.sh` for local manifest, pin, and shell checks, and `bash tests/wrapper.sh` for session package additions. With Environment Modules installed (or `MODULES_INIT` set to its Bash initialization script), run `for core in py313 py314 py315; do bash tests/runtime.sh "$core"; done` to test batch and ARE selection, persistent storage, retries and cleanup using a small fake package installer. Run `PIXI_TEST_BIN=/path/to/pinned/pixi bash tests/persistence.sh` to verify actual Pixi package additions and detached environments with tiny local packages and no network access. CI runs this after downloading the pinned binary. The protected Gadi checks build all three cores, install each offline on real JOBFS, test numerical operations and Zarr/NetCDF round trips, open the Gadi catalog where included, and execute each ARE kernel. A release is promoted only after all three pass.
+Run `bash scripts/check.sh` for local manifest, pin, and shell checks, and `bash tests/wrapper.sh` for session package additions. With Environment Modules installed (or `MODULES_INIT` set to its Bash initialization script), run `for core in py313 py314 py315; do bash tests/runtime.sh "$core"; done` to test batch and ARE selection, concurrent kernel startup, persistent storage, retries and cleanup using a small fake package installer. Run `PIXI_TEST_BIN=/path/to/pinned/pixi bash tests/persistence.sh` to verify actual Pixi package additions and detached environments with tiny local packages and no network access. CI runs this after downloading the pinned binary. The protected Gadi checks build all three cores, install each offline on real JOBFS, test numerical operations and Zarr/NetCDF round trips, open the Gadi catalog where included, and execute all three ARE kernels together after one module load within 16 GB JOBFS. A release is promoted only after all three pass.

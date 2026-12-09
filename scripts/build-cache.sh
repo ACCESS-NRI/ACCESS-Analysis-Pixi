@@ -34,6 +34,7 @@ tar -C "$work" -czf "$artifact/archive.tar.gz" cache project/pixi.toml project/p
 
 # Runtime entry points accompany the archive; installed environments do not.
 install -m 0755 "$repo/runtime/prepare-jobfs.sh" "$repo/runtime/are-prescript.sh" \
+  "$repo/runtime/prepare-cache.sh" "$repo/runtime/launch-kernel.sh" \
   "$repo/runtime/select-core.sh" "$repo/runtime/pixi-jobfs-wrapper" "$repo/scripts/import-check.sh" "$artifact/bin/"
 install -m 0644 "$repo/runtime/install-usage.py" "$repo/runtime/_access_pixi_usage.py" "$artifact/bin/"
 printf 'cache_build_passed archive_bytes=%s\n' "$(stat -c %s "$artifact/archive.tar.gz")"
