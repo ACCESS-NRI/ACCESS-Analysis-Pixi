@@ -60,6 +60,8 @@ jobs:
           printf '%s  %s\n' "$PIXI_SHA256" .bootstrap/pixi | sha256sum -c -
           chmod 0755 .bootstrap/pixi
           test "$(.bootstrap/pixi --version)" = "pixi $PIXI_VERSION"
+      - name: Check persistent sessions with the pinned Pixi
+        run: PIXI_TEST_BIN="$GITHUB_WORKSPACE/.bootstrap/pixi" bash tests/persistence.sh
       - name: Build the portable cache on the connected runner
         shell: bash
         run: |

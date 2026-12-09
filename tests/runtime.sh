@@ -19,6 +19,8 @@ export TEST_INSTALLS="$temp/installs"
 export TEST_IMPORTS="$temp/imports"
 export TEST_PYTHON_SHIM="$temp/python"
 export ACCESS_PIXI_USAGE_ROOT="$temp/usage"
+export PIXI_SESSION_ROOT="$temp/saved sessions"
+unset PIXI_SESSION_PROJECT
 mkdir -p "$ACCESS_PIXI_USAGE_ROOT/are-pixi-$core"
 : > "$TEST_INSTALLS"
 : > "$TEST_IMPORTS"
@@ -40,6 +42,18 @@ printf 'install\n' >> "$TEST_INSTALLS"
 [[ ${TEST_FAIL_INSTALL:-0} != 1 ]] || exit 17
 manifest=$4
 [[ $5 == --environment && $6 == "$TEST_CORE" ]]
+envs=$("$TEST_PYTHON" - "$manifest" <<'PY'
+import os, pathlib, sys, tomllib
+project = pathlib.Path(sys.argv[1]).parent
+assert project.is_relative_to(pathlib.Path(os.environ['PIXI_SESSION_ROOT']).resolve())
+config = tomllib.loads((project / '.pixi/config.toml').read_text())
+envs = pathlib.Path(config['detached-environments']) / 'fixture' / 'envs'
+assert envs.is_relative_to(pathlib.Path(os.environ['PBS_JOBFS']))
+print(envs)
+PY
+)
+mkdir -p "$envs"
+ln -sfn "$envs" "${manifest%/*}/.pixi/envs"
 "$TEST_PYTHON" -m venv --without-pip "${manifest%/*}/.pixi/envs/$TEST_CORE"
 ln -s "$TEST_PYTHON" "${manifest%/*}/.pixi/envs/$TEST_CORE/bin/python-real"
 rm "${manifest%/*}/.pixi/envs/$TEST_CORE/bin/python"
@@ -99,6 +113,11 @@ test ! -s "$TEST_INSTALLS"
     test "$(command -v pixi)" = "$PBS_JOBFS/are-pixi-$core/bin/pixi"
     test "$PIXI_JOBFS_CORE" = "$core"
     test "$PIXI_REAL" = "$release/bin/pixi"
+    test "$PIXI_SESSION_PROJECT" = "$(readlink -e "$PIXI_JOBFS_PROJECT")"
+    [[ $PIXI_SESSION_PROJECT == "$PIXI_SESSION_ROOT/batch-test/$core-"* ]]
+    [[ $(readlink -f "$PIXI_SESSION_PROJECT/.pixi/envs") == "$PBS_JOBFS/"* ]]
+    test "$(stat -c %a "$PIXI_SESSION_PROJECT")" = 700
+    test "$(head -n 1 "$PIXI_SESSION_PROJECT/session-info.txt")" = "release=$release"
     test "$PIXI_OFFLINE" = true
     test -z "${PYTHONPATH+x}${PYTHONHOME+x}"
     test -z "$(find "$ACCESS_PIXI_USAGE_ROOT" -name imports.jsonl -print)"
@@ -111,7 +130,9 @@ test ! -s "$TEST_INSTALLS"
     cp "$PIXI_JOBFS_PROJECT/pixi.toml" "$temp/added.toml"
     module unload are-pixi/test
     [[ $(command -v python || true) != "$PBS_JOBFS/are-pixi-$core/"* ]]
-    test -z "${PIXI_JOBFS_PROJECT+x}${PIXI_JOBFS_CORE+x}${PIXI_REAL+x}${PIXI_OFFLINE+x}"
+    test -z "${PIXI_JOBFS_PROJECT+x}${PIXI_SESSION_PROJECT+x}${PIXI_JOBFS_CORE+x}${PIXI_REAL+x}${PIXI_OFFLINE+x}"
+    # A changed preference must not redirect a session that already exists.
+    export PIXI_SESSION_ROOT="$temp/changed-root"
     module load are-pixi/test
     cmp "$temp/added.toml" "$PIXI_JOBFS_PROJECT/pixi.toml"
     test "$(wc -l < "$TEST_INSTALLS")" -eq 1
@@ -125,10 +146,15 @@ if bash -e -c 'module load are-pixi/test; touch "$PBS_JOBFS/payload-ran"'; then
 fi
 test ! -e "$PBS_JOBFS/payload-ran"
 test ! -e "$PBS_JOBFS/are-pixi-$core/.ready"
+failed_project=$(readlink -e "$PBS_JOBFS/are-pixi-$core/project")
+printf '\n# retained after failed installation\n' >> "$failed_project/pixi.toml"
+cp "$failed_project/pixi.toml" "$temp/failed.toml"
 unset TEST_FAIL_INSTALL
 (
     module load are-pixi/test
     test -f "$PBS_JOBFS/are-pixi-$core/.ready"
+    test "$PIXI_SESSION_PROJECT" = "$failed_project"
+    cmp "$temp/failed.toml" "$PIXI_SESSION_PROJECT/pixi.toml"
 )
 
 (
@@ -187,10 +213,12 @@ assert spec['env']['PIXI_REAL'] == sys.argv[1] + '/bin/pixi'
 assert spec['env']['PYTHONPATH'] == spec['env']['PYTHONHOME'] == ''
 assert spec['env']['PIXI_JOBFS_CORE'] == core
 assert spec['env']['PIXI_JOBFS_PROJECT'] == str(work / 'project')
+assert spec['env']['PIXI_SESSION_PROJECT'] == str((work / 'project').resolve())
 assert spec['env']['PATH'].split(':')[1] == str(work / f'project/.pixi/envs/{core}/bin')
 config = pathlib.Path(os.environ['CONFIG_FILE'])
 exec(compile(config.read_text(), str(config), 'exec'), {})
 assert os.environ['PIXI_JOBFS_PROJECT'] == str(work / 'project')
+assert os.environ['PIXI_SESSION_PROJECT'] == spec['env']['PIXI_SESSION_PROJECT']
 assert os.environ['JUPYTER_PATH'].split(':')[0] == str(work / 'kernels/share/jupyter')
 assert os.environ['PATH'].split(':')[0] == str(work / 'bin')
 assert os.environ['PATH'].split(':')[1] == str(work / f'project/.pixi/envs/{core}/bin')
@@ -213,4 +241,44 @@ PY
     fi
     test ! -d "$PBS_JOBFS"
 )
+
+# Reject nonpersistent paths, including symlinks, and unavailable storage.
+for kind in jobfs linked-jobfs relative unavailable; do
+    (
+        export PBS_JOBFS="$temp/rejected-$kind"
+        case "$kind" in
+            jobfs) export PIXI_SESSION_ROOT="$PBS_JOBFS/saved" ;;
+            linked-jobfs)
+                mkdir -p "$PBS_JOBFS"
+                ln -s "$PBS_JOBFS" "$temp/jobfs-link"
+                export PIXI_SESSION_ROOT="$temp/jobfs-link/saved" ;;
+            relative) export PIXI_SESSION_ROOT=relative ;;
+            unavailable)
+                touch "$temp/not-a-directory"
+                export PIXI_SESSION_ROOT="$temp/not-a-directory/saved" ;;
+        esac
+        before=$(wc -l < "$TEST_INSTALLS")
+        if module load are-pixi/test; then
+            echo "Module accepted $kind session storage" >&2; exit 1
+        fi
+        test ! -e "$PBS_JOBFS/are-pixi-$core/.ready"
+        test "$(wc -l < "$TEST_INSTALLS")" -eq "$before"
+    )
+done
+
+# Separate allocations, even with a reused scheduler ID, cannot overwrite files.
+first_project=$(readlink -e "$temp/batch/are-pixi-$core/project")
+(
+    export PBS_JOBID=batch-test PBS_JOBFS="$temp/second-batch"
+    module load are-pixi/test
+    test "$PIXI_SESSION_PROJECT" != "$first_project"
+    cmp "$repo/pixi.toml" "$PIXI_SESSION_PROJECT/pixi.toml"
+)
+cmp "$temp/added.toml" "$first_project/pixi.toml"
+cp "$first_project/pixi.lock" "$temp/saved.lock"
+# Simulate allocation cleanup: both live files must survive without a logout hook.
+rm -rf -- "$temp/batch"
+cmp "$temp/added.toml" "$first_project/pixi.toml"
+cmp "$temp/saved.lock" "$first_project/pixi.lock"
+test ! -e "$first_project/.pixi/envs"
 printf 'PBS and ARE runtime integration checks passed: %s\n' "$core"

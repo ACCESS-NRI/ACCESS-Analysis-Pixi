@@ -5,6 +5,7 @@ repo=$(cd "$(dirname "$0")/.." && pwd -P)
 temp=$(mktemp -d /tmp/access-analysis-pixi-wrapper.XXXXXX)
 trap 'rm -rf -- "$temp"' EXIT
 export PIXI_REAL="$temp/pixi" PIXI_JOBFS_PROJECT="$temp/project" TEST_CALLS="$temp/calls"
+unset PIXI_SESSION_PROJECT
 mkdir -p "$PIXI_JOBFS_PROJECT"
 touch "$PIXI_JOBFS_PROJECT/pixi.toml"
 cat > "$PIXI_REAL" <<'SH'
@@ -39,4 +40,11 @@ if TEST_FAIL_ADD=1 bash "$repo/runtime/pixi-jobfs-wrapper" add missing-package; 
     echo 'Failed add was accepted' >&2; exit 1
 fi
 test "$(wc -l < "$TEST_CALLS")" -eq 1
+export PIXI_SESSION_PROJECT="$temp/saved session"
+mkdir -p "$PIXI_SESSION_PROJECT"
+touch "$PIXI_SESSION_PROJECT/pixi.toml"
+: > "$TEST_CALLS"
+bash "$repo/runtime/pixi-jobfs-wrapper" add seaborn
+test "$(sed -n '1p' "$TEST_CALLS")" = "add --manifest-path $PIXI_SESSION_PROJECT/pixi.toml --feature py315 --no-install seaborn"
+test "$(sed -n '2p' "$TEST_CALLS")" = "install --locked --manifest-path $PIXI_SESSION_PROJECT/pixi.toml --environment py315"
 printf 'Pixi additions target the selected core\n'

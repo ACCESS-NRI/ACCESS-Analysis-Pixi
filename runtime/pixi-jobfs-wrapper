@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 : "${PIXI_REAL:?The Pixi release is not set}"
-if [[ ${1:-} == add && -n ${PIXI_JOBFS_PROJECT:-} ]]; then
+session_project=${PIXI_SESSION_PROJECT:-${PIXI_JOBFS_PROJECT:-}}
+if [[ ${1:-} == add && -n $session_project ]]; then
     explicit_manifest=false
     for arg in "$@"; do
         case "$arg" in
@@ -10,8 +11,8 @@ if [[ ${1:-} == add && -n ${PIXI_JOBFS_PROJECT:-} ]]; then
         esac
     done
     if ! $explicit_manifest; then
-        manifest="$PIXI_JOBFS_PROJECT/pixi.toml"
-        [[ -f $manifest ]] || { echo "Missing JOBFS manifest: $manifest" >&2; exit 1; }
+        manifest="$session_project/pixi.toml"
+        [[ -f $manifest ]] || { echo "Missing session manifest: $manifest" >&2; exit 1; }
         : "${PIXI_JOBFS_CORE:?The selected Pixi core is not set}"
         # Modify this core's feature and install only this interpreter. Pixi's
         # implicit default is Python 3.13, even in a 3.14/3.15 session.
