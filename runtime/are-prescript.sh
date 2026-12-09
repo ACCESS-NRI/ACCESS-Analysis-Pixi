@@ -21,6 +21,7 @@ ACCESS_PIXI_USAGE_DISABLED=1 "$python" - "$work" "$kernel_root" "$kernel" "$CONF
 import json, os, pathlib, sys
 work, kernel_root, kernel, config_file, release, core = sys.argv[1:]
 project = pathlib.Path(work) / 'project'
+session_project = str(project.resolve(strict=True))
 tools_path = f'{work}/bin:{project}/.pixi/envs/{core}/bin:{release}/bin:'
 spec = pathlib.Path(kernel_root) / kernel / 'kernel.json'
 data = json.loads(spec.read_text())
@@ -28,6 +29,7 @@ data.setdefault('env', {}).update({
     'PIXI_CACHE_DIR': f'{work}/cache',
     'PIXI_HOME': f'{work}/pixi-home',
     'PIXI_JOBFS_PROJECT': str(project),
+    'PIXI_SESSION_PROJECT': session_project,
     'PIXI_JOBFS_CORE': core,
     'PIXI_REAL': f'{release}/bin/pixi',
     'TMPDIR': f'{work}/tmp',
@@ -44,6 +46,7 @@ with config.open('a') as fh:
     for key, value in {
         'PIXI_CACHE_DIR': f'{work}/cache', 'PIXI_HOME': f'{work}/pixi-home',
         'PIXI_JOBFS_PROJECT': str(project),
+        'PIXI_SESSION_PROJECT': session_project,
         'PIXI_JOBFS_CORE': core,
         'PIXI_REAL': f'{release}/bin/pixi', 'TMPDIR': f'{work}/tmp',
         'MPLCONFIGDIR': f'{work}/matplotlib', 'XDG_CACHE_HOME': f'{work}/xdg-cache',

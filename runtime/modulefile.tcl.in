@@ -29,6 +29,12 @@ if {[module-info mode load]} {
 if {!$are && [info exists env(PBS_JOBFS)] && $env(PBS_JOBFS) ne ""} {
     set work $env(PBS_JOBFS)/are-pixi-$core
     setenv PIXI_JOBFS_PROJECT $work/project
+    if {[file isdirectory $work/project] && [file type $work/project] eq "link"} {
+        setenv PIXI_SESSION_PROJECT [file readlink $work/project]
+    } else {
+        # Display/unload must remain harmless even before setup or after cleanup.
+        setenv PIXI_SESSION_PROJECT $work/project
+    }
     setenv PIXI_JOBFS_CORE $core
     setenv PIXI_REAL $release/bin/pixi
     setenv PIXI_CACHE_DIR $work/cache

@@ -5,6 +5,8 @@ export ACCESS_PIXI_USAGE_DISABLED=1
 : "${GADI_RUN_DIR:?} ${PBS_JOBID:?} ${PBS_JOBFS:?}"
 repo="$GADI_RUN_DIR/repo"
 artifact="$GADI_RUN_DIR/artifact"
+# Keep CI's saved specifications with this run, outside the allocation's JOBFS.
+export PIXI_SESSION_ROOT="$GADI_RUN_DIR/pixi-sessions"
 status="$GADI_RUN_DIR/jobfs-status"
 finish() { rc=$?; printf '%s\n' "$rc" > "$status"; exit "$rc"; }
 trap finish EXIT
@@ -23,6 +25,9 @@ for core in py313 py314 py315; do
         module use "$PBS_JOBFS/modulefiles"
         module load "are-pixi/test-$core"
         test "$PIXI_JOBFS_CORE" = "$core"
+        test "$PIXI_SESSION_PROJECT" = "$(readlink -e "$PBS_JOBFS/are-pixi-$core/project")"
+        [[ $PIXI_SESSION_PROJECT == "$PIXI_SESSION_ROOT/"* ]]
+        [[ $(readlink -f "$PIXI_SESSION_PROJECT/.pixi/envs") == "$PBS_JOBFS/"* ]]
         test "$(command -v python)" = "$PIXI_JOBFS_PROJECT/.pixi/envs/$core/bin/python"
         test "$PIXI_OFFLINE" = true
         "$repo/scripts/import-check.sh" "$(command -v python)" "$core"
@@ -86,6 +91,7 @@ core = sys.argv[1]
 config = pathlib.Path(os.environ['CONFIG_FILE'])
 exec(compile(config.read_text(), str(config), 'exec'), {})
 assert os.environ['PIXI_JOBFS_CORE'] == core
+assert pathlib.Path(os.environ['PIXI_SESSION_PROJECT']).is_relative_to(os.environ['PIXI_SESSION_ROOT'])
 from jupyter_client import KernelManager
 manager = KernelManager(kernel_name=f'are-pixi-{core}')
 client = None
@@ -118,6 +124,10 @@ PY
         module unload "are-pixi/test-$core"
     )
     # Keep the 16 GB allocation bounded while testing all three choices.
+    saved_project=$(readlink -e "$PBS_JOBFS/are-pixi-$core/project")
     rm -rf -- "$PBS_JOBFS/are-pixi-$core"
+    cmp "$repo/pixi.toml" "$saved_project/pixi.toml"
+    cmp "$repo/pixi.lock" "$saved_project/pixi.lock"
+    test ! -e "$saved_project/.pixi/envs"
 done
 printf 'all_core_jobfs_checks_passed job=%s host=%s\n' "$PBS_JOBID" "$(hostname)"
