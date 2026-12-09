@@ -27,7 +27,6 @@ if [[ -f $work/.ready ]]; then
 fi
 
 printf 'Preparing Pixi release=%s job=%s\n' "$release" "$PBS_JOBID"
-( cd "$release" && sha256sum -c archive.tar.gz.sha256 && sha256sum -c pixi.sha256 )
 
 # The project is durable; only the installed environments and caches use JOBFS.
 # A JOBFS link remembers the chosen directory across reloads and failed installs.
@@ -69,12 +68,18 @@ fi
 mkdir -p "$work/bin" "$work/tmp" "$work/matplotlib" "$work/xdg-cache" "$work/pixi-home"
 cp "$release/bin/pixi-jobfs-wrapper" "$work/bin/pixi"
 chmod 755 "$work/bin/pixi"
-# Never extract over the saved project, including when retrying a failed setup.
-tar -xzf "$release/archive.tar.gz" -C "$work" --no-same-owner --no-same-permissions \
-  --transform='s,^project\(/\|$\),base-project\1,'
+# Reuse one verified cache, without extracting over saved session projects.
+"$release/bin/prepare-cache.sh"
+shared="$PBS_JOBFS/are-pixi-shared"
+if [[ -L $work/cache ]]; then
+    [[ $(readlink -e -- "$work/cache") == "$shared/cache" ]]
+else
+    test ! -e "$work/cache"
+    ln -s -- "$shared/cache" "$work/cache"
+fi
 if [[ ! -L $project ]]; then
     session_project=$(mktemp -d "$session_parent/$core-XXXXXX")
-    cp "$work/base-project/pixi.toml" "$work/base-project/pixi.lock" "$session_project/"
+    cp "$shared/project/pixi.toml" "$shared/project/pixi.lock" "$session_project/"
     mkdir "$session_project/.pixi"
     # Escape the JOBFS path as a TOML basic string (including spaces and quotes).
     detached_path="$work/envs"

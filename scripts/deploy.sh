@@ -49,6 +49,8 @@ if [[ ! -e $release_dir ]]; then
     install -m 0755 "$artifact/bin/pixi" "$temp/bin/pixi"
     install -m 0755 "$GADI_RUN_DIR/repo/runtime/are-prescript.sh" "$temp/bin/are-prescript.sh"
     install -m 0755 "$GADI_RUN_DIR/repo/runtime/prepare-jobfs.sh" "$temp/bin/prepare-jobfs.sh"
+    install -m 0755 "$GADI_RUN_DIR/repo/runtime/prepare-cache.sh" "$temp/bin/prepare-cache.sh"
+    install -m 0755 "$GADI_RUN_DIR/repo/runtime/launch-kernel.sh" "$temp/bin/launch-kernel.sh"
     install -m 0755 "$GADI_RUN_DIR/repo/runtime/select-core.sh" "$temp/bin/select-core.sh"
     install -m 0644 "$GADI_RUN_DIR/repo/runtime/install-usage.py" "$GADI_RUN_DIR/repo/runtime/_access_pixi_usage.py" "$temp/bin/"
     install -m 0755 "$GADI_RUN_DIR/repo/runtime/pixi-jobfs-wrapper" "$temp/bin/pixi-jobfs-wrapper"

@@ -54,6 +54,7 @@ release="$temp/release"
 mkdir -p "$release/bin"
 cp "$PIXI_TEST_BIN" "$release/bin/pixi"
 cp "$repo/runtime/prepare-jobfs.sh" "$repo/runtime/select-core.sh" \
+   "$repo/runtime/prepare-cache.sh" \
    "$repo/runtime/pixi-jobfs-wrapper" "$release/bin/"
 printf '#!/usr/bin/env bash\nexit 0\n' > "$release/bin/import-check.sh"
 printf '# No usage hook needed for the local fixture.\n' > "$release/bin/install-usage.py"

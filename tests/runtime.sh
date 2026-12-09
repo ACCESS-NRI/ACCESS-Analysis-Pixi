@@ -27,6 +27,7 @@ mkdir -p "$ACCESS_PIXI_USAGE_ROOT/are-pixi-$core"
 release="$temp/release"
 mkdir -p "$release/bin" "$temp/contents/project" "$temp/contents/cache" "$temp/modulefiles/are-pixi"
 cp "$repo/runtime/prepare-jobfs.sh" "$repo/runtime/are-prescript.sh" "$repo/runtime/pixi-jobfs-wrapper" "$repo/runtime/select-core.sh" "$release/bin/"
+cp "$repo/runtime/prepare-cache.sh" "$repo/runtime/launch-kernel.sh" "$release/bin/"
 cp "$repo/runtime/install-usage.py" "$repo/runtime/_access_pixi_usage.py" "$release/bin/"
 cp "$repo/pixi.toml" "$repo/pixi.lock" "$temp/contents/project/"
 printf 'cached package fixture\n' > "$temp/contents/cache/package"
@@ -34,6 +35,7 @@ tar -C "$temp/contents" -czf "$release/archive.tar.gz" cache project
 cat > "$release/bin/pixi" <<'SH'
 #!/usr/bin/env bash
 set -euo pipefail
+trap 'printf "Fixture installer failed at line %s\n" "$LINENO" >&2' ERR
 [[ $* == "install --locked --manifest-path "* ]]
 [[ $PIXI_OFFLINE == true && $PYTHONNOUSERSITE == 1 ]]
 [[ ! ${PYTHONPATH+x} && ! ${PYTHONHOME+x} ]]
@@ -41,7 +43,8 @@ set -euo pipefail
 printf 'install\n' >> "$TEST_INSTALLS"
 [[ ${TEST_FAIL_INSTALL:-0} != 1 ]] || exit 17
 manifest=$4
-[[ $5 == --environment && $6 == "$TEST_CORE" ]]
+[[ $5 == --environment && $6 =~ ^py31[345]$ ]]
+install_core=$6
 envs=$("$TEST_PYTHON" - "$manifest" <<'PY'
 import os, pathlib, sys, tomllib
 project = pathlib.Path(sys.argv[1]).parent
@@ -54,26 +57,17 @@ PY
 )
 mkdir -p "$envs"
 ln -sfn "$envs" "${manifest%/*}/.pixi/envs"
-"$TEST_PYTHON" -m venv --without-pip "${manifest%/*}/.pixi/envs/$TEST_CORE"
-ln -s "$TEST_PYTHON" "${manifest%/*}/.pixi/envs/$TEST_CORE/bin/python-real"
-rm "${manifest%/*}/.pixi/envs/$TEST_CORE/bin/python"
-cp "$TEST_PYTHON_SHIM" "${manifest%/*}/.pixi/envs/$TEST_CORE/bin/python"
-ln -sf python "${manifest%/*}/.pixi/envs/$TEST_CORE/bin/python3"
+"$TEST_PYTHON" -m venv --without-pip "${manifest%/*}/.pixi/envs/$install_core"
+ln -s "$TEST_PYTHON" "${manifest%/*}/.pixi/envs/$install_core/bin/python-real"
+rm "${manifest%/*}/.pixi/envs/$install_core/bin/python"
+cp "$TEST_PYTHON_SHIM" "${manifest%/*}/.pixi/envs/$install_core/bin/python"
+ln -sf python "${manifest%/*}/.pixi/envs/$install_core/bin/python3"
 SH
 cat > "$TEST_PYTHON_SHIM" <<'SH'
 #!/usr/bin/env bash
 set -euo pipefail
-if [[ ${1:-} == -m && ${2:-} == ipykernel ]]; then
-    "$TEST_PYTHON" - "$0" "$@" <<'PY'
-import json, pathlib, sys
-args = sys.argv[2:]
-root = pathlib.Path(args[args.index('--prefix') + 1])
-name = args[args.index('--name') + 1]
-spec = root / 'share/jupyter/kernels' / name / 'kernel.json'
-spec.parent.mkdir(parents=True, exist_ok=True)
-spec.write_text(json.dumps({'argv': [sys.argv[1], '-m', 'ipykernel_launcher', '-f', '{connection_file}'],
-                           'display_name': args[args.index('--display-name') + 1]}))
-PY
+if [[ ${1:-} == -m && ${2:-} == ipykernel_launcher ]]; then
+    exec "$(dirname "$0")/python-real" -c 'import json, os, sys; print(json.dumps({"prefix": sys.prefix, "env": dict(os.environ)}))'
 else
     exec "$(dirname "$0")/python-real" "$@"
 fi
@@ -195,7 +189,7 @@ cp -a "$release" "$temp/other-release"
 (
     export PBS_JOBID=are-test PBS_JOBFS="$temp/are" CONFIG_FILE="$temp/jupyter.py"
     export ACCESS_PIXI_USAGE_ROOT="$temp/are-usage"
-    mkdir -p "$ACCESS_PIXI_USAGE_ROOT/are-pixi-$core"
+    mkdir -p "$ACCESS_PIXI_USAGE_ROOT/are-pixi-py313" "$ACCESS_PIXI_USAGE_ROOT/are-pixi-py314" "$ACCESS_PIXI_USAGE_ROOT/are-pixi-py315"
     : > "$CONFIG_FILE"
     server_path=$PATH
     module load are-pixi/test
@@ -203,33 +197,57 @@ cp -a "$release" "$temp/other-release"
     test "$PATH" = "$server_path"
     test -z "${PIXI_JOBFS_PROJECT+x}"
     "$TEST_PYTHON" - "$release" <<'PY'
-import json, os, pathlib, sys
+import json, os, pathlib, pwd, subprocess, sys
+from concurrent.futures import ThreadPoolExecutor
 core = os.environ['TEST_CORE']
 work = pathlib.Path(os.environ['PBS_JOBFS']) / f'are-pixi-{core}'
-spec = json.loads((work / f'kernels/share/jupyter/kernels/are-pixi-{core}/kernel.json').read_text())
-assert spec['argv'][0] == str(work / f'project/.pixi/envs/{core}/bin/python')
-assert spec['display_name'] == f'Python 3.{core[3:]} (Pixi JOBFS)'
-assert spec['env']['PIXI_REAL'] == sys.argv[1] + '/bin/pixi'
-assert spec['env']['PYTHONPATH'] == spec['env']['PYTHONHOME'] == ''
-assert spec['env']['PIXI_JOBFS_CORE'] == core
-assert spec['env']['PIXI_JOBFS_PROJECT'] == str(work / 'project')
-assert spec['env']['PIXI_SESSION_PROJECT'] == str((work / 'project').resolve())
-assert spec['env']['PATH'].split(':')[1] == str(work / f'project/.pixi/envs/{core}/bin')
+specs = {}
+for selected in ('py313', 'py314', 'py315'):
+    spec = json.loads((work / f'kernels/share/jupyter/kernels/are-pixi-{selected}/kernel.json').read_text())
+    assert spec['argv'] == [sys.argv[1] + '/bin/launch-kernel.sh', selected, '-f', '{connection_file}']
+    assert spec['display_name'] == f'Python 3.{selected[3:]} (Pixi JOBFS)'
+    assert spec['env']['PYTHONPATH'] == spec['env']['PYTHONHOME'] == ''
+    specs[selected] = spec
+    selected_work = work.parent / f'are-pixi-{selected}'
+    assert (selected_work / '.ready').exists() == (selected == core)
 config = pathlib.Path(os.environ['CONFIG_FILE'])
 exec(compile(config.read_text(), str(config), 'exec'), {})
 assert os.environ['PIXI_JOBFS_PROJECT'] == str(work / 'project')
-assert os.environ['PIXI_SESSION_PROJECT'] == spec['env']['PIXI_SESSION_PROJECT']
+assert os.environ['PIXI_SESSION_PROJECT'] == str((work / 'project').resolve())
 assert os.environ['JUPYTER_PATH'].split(':')[0] == str(work / 'kernels/share/jupyter')
 assert os.environ['PATH'].split(':')[0] == str(work / 'bin')
 assert os.environ['PATH'].split(':')[1] == str(work / f'project/.pixi/envs/{core}/bin')
 assert 'PIXI_OFFLINE' not in os.environ  # ARE additions retain online access.
-# Launch the interpreter from the generated kernel spec, with its actual env.
-import subprocess
-subprocess.run([spec['argv'][0], '-c', 'print("kernel interpreter started")'],
-               env={**os.environ, **spec['env']}, check=True)
-import pwd
-log = pathlib.Path(os.environ['ACCESS_PIXI_USAGE_ROOT']) / f'are-pixi-{core}' / pwd.getpwuid(os.getuid()).pw_name / 'imports.jsonl'
-assert len(log.read_text().splitlines()) == 1
+# Start all choices concurrently, including two starts of an unprepared core.
+# The fixture reports the environment seen by the real launched interpreter.
+def launch(selected):
+    spec = specs[selected]
+    result = subprocess.run(spec['argv'][:2], env={**os.environ, **spec['env']},
+                            check=True, capture_output=True, text=True)
+    payload = json.loads(result.stdout)
+    env = payload['env']
+    selected_work = work.parent / f'are-pixi-{selected}'
+    project = selected_work / 'project'
+    assert env['PIXI_JOBFS_CORE'] == selected
+    assert env['PIXI_JOBFS_PROJECT'] == str(project)
+    assert env['PIXI_SESSION_PROJECT'] == str(project.resolve())
+    assert env['PIXI_REAL'] == sys.argv[1] + '/bin/pixi'
+    assert pathlib.Path(payload['prefix']).resolve() == (project / f'.pixi/envs/{selected}').resolve()
+    assert env['PATH'].split(':')[:2] == [str(selected_work / 'bin'), str(project / f'.pixi/envs/{selected}/bin')]
+    assert 'PIXI_OFFLINE' not in env
+    assert (selected_work / 'cache').samefile(work.parent / 'are-pixi-shared/cache')
+with ThreadPoolExecutor(max_workers=4) as pool:
+    list(pool.map(launch, ['py313', 'py314', 'py315', 'py315']))
+for selected in specs:
+    log = pathlib.Path(os.environ['ACCESS_PIXI_USAGE_ROOT']) / f'are-pixi-{selected}' / pwd.getpwuid(os.getuid()).pw_name / 'imports.jsonl'
+    assert len(log.read_text().splitlines()) == 1
+# Restart preserves per-kernel additions and does not reinstall a ready core.
+before = pathlib.Path(os.environ['TEST_INSTALLS']).read_text()
+saved = work.parent / 'are-pixi-py314/project/pixi.toml'
+saved.write_text(saved.read_text() + '\n# kernel addition\n')
+launch('py314')
+assert saved.read_text().endswith('# kernel addition\n')
+assert pathlib.Path(os.environ['TEST_INSTALLS']).read_text() == before
 PY
     module unload are-pixi/test
     test "$PATH" = "$server_path"
