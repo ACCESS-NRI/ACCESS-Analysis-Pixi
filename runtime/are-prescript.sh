@@ -49,6 +49,11 @@ with config.open('a') as fh:
     # First use can install another core. Allow time before treating it as dead.
     fh.write("if 'get_config' in globals():\n")
     fh.write('    _pixi_config = get_config()\n')
+    # ARE serves files under ~/.jupyter-root but sets the server root to HOME.
+    # The kernel manager resolves notebook paths relative to its own root.
+    fh.write('    _pixi_browser_root = _pixi_os.path.expanduser("~/.jupyter-root")\n')
+    fh.write('    if _pixi_os.path.isdir(_pixi_browser_root):\n')
+    fh.write('        _pixi_config.MappingKernelManager.root_dir = _pixi_browser_root\n')
     for manager in ('MappingKernelManager', 'AsyncMappingKernelManager'):
         fh.write(f'    _pixi_config.{manager}.kernel_info_timeout = 180\n')
         fh.write(f'    _pixi_config.{manager}.default_kernel_name = {f"are-pixi-{core}"!r}\n')

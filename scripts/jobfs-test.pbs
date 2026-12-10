@@ -100,10 +100,16 @@ test ! -e "$PBS_JOBFS/are-pixi-py315/.ready"
 test -z "$(find "$ACCESS_PIXI_USAGE_ROOT" -name imports.jsonl -print)"
 "$PBS_JOBFS/are-pixi-py313/project/.pixi/envs/py313/bin/python" <<'PY'
 import json, os, pathlib, pwd
+from unittest.mock import patch
 from traitlets.config import Config
 config = pathlib.Path(os.environ['CONFIG_FILE'])
 settings = Config()
-exec(compile(config.read_text(), str(config), 'exec'), {'get_config': lambda: settings})
+browser_root = pathlib.Path(os.environ['PBS_JOBFS']) / '.jupyter-root'
+browser_root.mkdir()
+expanduser = os.path.expanduser
+with patch('os.path.expanduser', lambda p: str(browser_root) if p == '~/.jupyter-root' else expanduser(p)):
+    exec(compile(config.read_text(), str(config), 'exec'), {'get_config': lambda: settings})
+assert settings.MappingKernelManager.root_dir == str(browser_root)
 assert settings.MappingKernelManager.kernel_info_timeout == 180
 assert settings.MappingKernelManager.default_kernel_name == 'are-pixi-py313'
 assert os.environ['PIXI_JOBFS_CORE'] == 'py313'
