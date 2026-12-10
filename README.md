@@ -27,7 +27,7 @@ In the ARE JupyterLab form:
 1. Choose a project that can read the installed Pixi release. Include that release's `gdata` project and any projects containing your data in **Storage**.
 2. Request at least **16 GB JOBFS** for the shared cache and core installations, plus space for your analysis. Leave the Python/Conda virtual environment fields and **Pre-script** empty.
 3. Set **Module directories** to `/g/data/xp65/public/modules` and **Modules** to `are-pixi/current`.
-4. Start JupyterLab and choose **Python 3.13 (Pixi JOBFS)**, **Python 3.14 (Pixi JOBFS)**, or **Python 3.15 (Pixi JOBFS)** for each notebook.
+4. In JupyterLab's file browser, open the folder where you want to create the notebook. Click **+** and choose **Python 3.13 (Pixi JOBFS)**, **Python 3.14 (Pixi JOBFS)**, or **Python 3.15 (Pixi JOBFS)**. Run `%pwd` in the notebook to see its starting directory.
 
 The module prepares the terminal's default core at startup and lists all three kernels. Other cores are installed offline when their first notebook starts, so the first launch can take longer. Notebooks using different Python versions can run together. All cores share one package cache on JOBFS, with separate installed environments and package choices. Each core's `pixi.toml` and `pixi.lock` are automatically kept in `~/pixi-sessions` on persistent storage; no copying before logout is needed. Use `are-pixi/current-py314` or `are-pixi/current-py315` if you also want that version as the terminal default. Existing ARE sessions need a new allocation to receive the updated kernel menu.
 
